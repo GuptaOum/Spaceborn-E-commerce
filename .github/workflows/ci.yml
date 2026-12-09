@@ -36,7 +36,7 @@ jobs:
         run: npm run typecheck
 
       - name: API unit tests (no database)
-        run: npm test -w @spaceborn/api -- test/domain.test.ts
+        run: npm test -w @spaceborn/api -- test/domain.test.ts test/route-guards.test.ts
       - name: Outbox worker tests (embedded Postgres)
         run: npm test -w @spaceborn/api -- test/outbox.integration.test.ts
 
