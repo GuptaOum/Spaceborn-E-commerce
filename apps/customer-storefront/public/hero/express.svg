@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="Map route from a nearby shop to the customer">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#dcfce7"/><stop offset="1" stop-color="#f0fdf4"/></linearGradient>
+  </defs>
+  <rect width="640" height="400" rx="24" fill="url(#bg)"/>
+  <g stroke="#bbf7d0" stroke-width="18" stroke-linecap="round">
+    <path d="M40 120h560M40 280h560M180 40v320M460 40v320"/>
+  </g>
+  <path d="M150 300 C150 200 260 230 300 170 S430 110 480 110" fill="none" stroke="#16a34a" stroke-width="7" stroke-linecap="round" stroke-dasharray="2 16"/>
+  <g transform="translate(110 250)">
+    <rect width="80" height="64" rx="10" fill="#15803d"/>
+    <path d="M-6 6h92l-10-22H4z" fill="#22c55e"/>
+    <rect x="28" y="30" width="24" height="34" rx="3" fill="#dcfce7"/>
+  </g>
+  <g transform="translate(480 110)">
+    <path d="M0 -70a42 42 0 0 1 42 42c0 32-42 70-42 70s-42-38-42-70a42 42 0 0 1 42-42z" transform="translate(-42 0) translate(42 0)" fill="#dc2626"/>
+    <circle cx="0" cy="-28" r="15" fill="#fff"/>
+  </g>
+  <g transform="translate(280 150)">
+    <rect width="74" height="44" rx="8" fill="#f59e0b"/>
+    <rect x="74" y="12" width="24" height="32" rx="5" fill="#d97706"/>
+    <circle cx="18" cy="48" r="9" fill="#1f2937"/><circle cx="78" cy="48" r="9" fill="#1f2937"/>
+  </g>
+  <rect x="380" y="290" width="200" height="56" rx="14" fill="#ffffff" stroke="#86efac"/>
+  <text x="400" y="326" fill="#15803d" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="22">ETA 45 min</text>
+  <text x="36" y="376" fill="#15803d" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="700" font-size="18">NEAREST-SHOP DELIVERY</text>
+</svg>

@@ -44,7 +44,7 @@ function problems(s: StorefrontSettings): string[] {
   s.hero.slides.forEach((x, i) => {
     if (!x.title.trim()) out.push(`Slide ${i + 1} needs a title.`);
     if (!x.ctaLabel.trim()) out.push(`Slide ${i + 1} needs a button label.`);
-    if (x.imageUrl && !/^https:\/\//.test(x.imageUrl)) out.push(`Slide ${i + 1}: the image link must start with https://`);
+    if (x.imageUrl && !/^(https:\/\/|\/)/.test(x.imageUrl)) out.push(`Slide ${i + 1}: the image link must start with https:// or / (a file on the storefront)`);
   });
   s.home.sections.forEach((x, i) => {
     if (x.type === 'category' && !x.categoryId) out.push(`Home row ${i + 1} needs a category.`);
@@ -147,9 +147,9 @@ function SlideEditor({
       </label>
       <label className={label}>
         Image link (https, optional)
-        <input value={slide.imageUrl} maxLength={500} onChange={(e) => onChange({ imageUrl: e.target.value.trim() })} className={`mt-1 ${input}`} placeholder="https://…" />
+        <input value={slide.imageUrl} maxLength={500} onChange={(e) => onChange({ imageUrl: e.target.value.trim() })} className={`mt-1 ${input}`} placeholder="https://… or /hero/banner.svg" />
       </label>
-      {slide.imageUrl.startsWith('https://') && (
+      {/^(https:\/\/|\/)/.test(slide.imageUrl) && (
         <img src={slide.imageUrl} alt="" className="h-20 w-32 rounded border border-slate-200 object-contain sm:col-span-2" />
       )}
     </div>

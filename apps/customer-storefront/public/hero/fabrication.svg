@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="3D printer nozzle printing a part">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0f2fe"/><stop offset="1" stop-color="#f0f9ff"/></linearGradient>
+    <linearGradient id="part" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0ea5e9"/><stop offset="1" stop-color="#0369a1"/></linearGradient>
+  </defs>
+  <rect width="640" height="400" rx="24" fill="url(#bg)"/>
+  <g stroke="#bae6fd" stroke-width="1">
+    <path d="M0 330h640M0 290h640M80 0v400M200 0v400M320 0v400M440 0v400M560 0v400"/>
+  </g>
+  <rect x="120" y="300" width="400" height="22" rx="6" fill="#334155"/>
+  <rect x="120" y="296" width="400" height="8" rx="4" fill="#64748b"/>
+  <g fill="url(#part)">
+    <rect x="230" y="276" width="180" height="20" rx="3"/>
+    <rect x="240" y="256" width="160" height="20" rx="3" opacity=".95"/>
+    <rect x="252" y="236" width="136" height="20" rx="3" opacity=".9"/>
+    <rect x="266" y="216" width="108" height="20" rx="3" opacity=".85"/>
+  </g>
+  <g stroke="#ffffff" stroke-opacity=".35" stroke-width="2">
+    <path d="M230 286h180M240 266h160M252 246h136M266 226h108"/>
+  </g>
+  <rect x="96" y="70" width="448" height="18" rx="9" fill="#94a3b8"/>
+  <rect x="276" y="60" width="88" height="70" rx="12" fill="#1e293b"/>
+  <rect x="290" y="74" width="60" height="10" rx="5" fill="#38bdf8"/>
+  <path d="M304 130h32l-8 40h-16z" fill="#475569"/>
+  <path d="M314 170h12l-6 16z" fill="#f59e0b"/>
+  <circle cx="320" cy="200" r="5" fill="#f59e0b"/>
+  <path d="M320 186v24" stroke="#f59e0b" stroke-width="4" stroke-linecap="round"/>
+  <g fill="#0284c7" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="700">
+    <text x="36" y="372" font-size="18">3D PRINTING</text>
+    <text x="604" y="372" font-size="18" text-anchor="end">CNC</text>
+  </g>
+</svg>

@@ -29,7 +29,10 @@ const imageUrl = z
   .string()
   .trim()
   .max(500)
-  .refine((v) => v === '' || /^https:\/\/[^\s"'<>]+$/.test(v), 'Use an https:// image link');
+  .refine(
+    (v) => v === '' || /^https:\/\/[^\s"'<>]+$/.test(v) || /^\/[A-Za-z0-9/_.-]+$/.test(v),
+    'Use an https:// image link or a path on this site such as /hero/banner.svg',
+  );
 
 const heroSlide = z.object({
   id: z.string().trim().regex(/^[a-z0-9-]{1,40}$/),
@@ -100,35 +103,35 @@ export const DEFAULT_SETTINGS: StorefrontSettings = {
         title: 'Precision', highlight: '3D Printing & CNC Machining',
         subtitle: 'Upload your design file and a local maker with the right machine sends you a quote. You pay only if you accept it.',
         badge: 'Quotes from local makers', ctaLabel: 'Start a print or CNC request', cta: { kind: 'page', page: 'fabrication' },
-        imageUrl: 'https://robu-prod-media.s3.ap-south-1.amazonaws.com/theme/16/QRTZ1n9FqJpexURRjj346cRuDgh8CIXmACjH2W21.webp',
+        imageUrl: '/hero/fabrication.svg',
       },
       {
         id: 'laser-cnc', enabled: true, tone: 'coral', tag: 'Laser & CNC hardware',
         title: 'AtomStack', highlight: 'Laser Cutters & CNC Routers',
         subtitle: 'Laser modules, cutting beds and desktop gantry kits for prototyping and custom enclosures.',
         badge: 'From shops near you', ctaLabel: 'Explore 3D printing & CNC', cta: { kind: 'category', categoryId: '3d-printing' },
-        imageUrl: 'https://robu-prod-media.s3.ap-south-1.amazonaws.com/theme/16/TuNlwhjy7hrjVgrc35BW4CoxkD1BKLCoIExes2rM.webp',
+        imageUrl: '/hero/laser-cnc.svg',
       },
       {
         id: 'dev-boards', enabled: true, tone: 'sky', tag: 'Microcontrollers & AI compute',
         title: 'Raspberry Pi 5 &', highlight: 'Edge AI Compute Kits',
         subtitle: 'Raspberry Pi, Arduino, ESP32 and Jetson boards stocked by local electronics shops.',
         badge: 'Live local stock', ctaLabel: 'Explore dev boards', cta: { kind: 'category', categoryId: 'dev-boards' },
-        imageUrl: 'https://robu-prod-media.s3.ap-south-1.amazonaws.com/theme/16/iwKr8PucqQv18bbgVPs2Pq56jydYwpR2JIZ0eQ3q.webp',
+        imageUrl: '/hero/dev-boards.svg',
       },
       {
         id: 'express', enabled: true, tone: 'green', tag: 'Nearest-shop delivery',
         title: 'Arduino, ESP32 &', highlight: 'Sensors, Delivered Fast',
         subtitle: 'Sent by the nearest shop that has them, with the delivery time shown before you pay.',
         badge: 'Free delivery ₹499+', ctaLabel: 'Shop the catalog', cta: { kind: 'page', page: 'catalog' },
-        imageUrl: 'https://robu-prod-media.s3.ap-south-1.amazonaws.com/theme/16/u9XlzD9ZM45DD7v7fUZ4vpVUt67ZdPmISg6BlCd1.webp',
+        imageUrl: '/hero/express.svg',
       },
       {
         id: 'motors', enabled: true, tone: 'amber', tag: 'Robotics & drone propulsion',
         title: 'Brushless Motors &', highlight: 'Drone ESC Modules',
         subtitle: 'Planetary gearboxes, stepper motors and LiPo packs for robots and drones.',
         badge: 'Compare across shops', ctaLabel: 'View motors & drivers', cta: { kind: 'category', categoryId: 'motors' },
-        imageUrl: 'https://robu-prod-media.s3.ap-south-1.amazonaws.com/theme/16/IOwkD9oyO090Cu2A7W0HAkQWsKLZj8GtO216E1jv.webp',
+        imageUrl: '/hero/motors.svg',
       },
     ],
   },

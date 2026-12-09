@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="Desktop laser cutter gantry engraving a panel">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe4e6"/><stop offset="1" stop-color="#fff7ed"/></linearGradient>
+    <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fb7185" stop-opacity=".9"/><stop offset="1" stop-color="#fb7185" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="640" height="400" rx="24" fill="url(#bg)"/>
+  <rect x="80" y="70" width="480" height="270" rx="14" fill="none" stroke="#334155" stroke-width="14"/>
+  <rect x="110" y="110" width="420" height="200" rx="6" fill="#fde68a"/>
+  <g stroke="#d97706" stroke-width="1.5" opacity=".5">
+    <path d="M110 140h420M110 180h420M110 220h420M110 260h420"/>
+  </g>
+  <path d="M170 270 Q220 150 300 210 T430 170" fill="none" stroke="#7c2d12" stroke-width="5" stroke-linecap="round"/>
+  <path d="M430 170 L470 150" fill="none" stroke="#7c2d12" stroke-width="5" stroke-dasharray="6 8" stroke-linecap="round" opacity=".5"/>
+  <rect x="80" y="148" width="480" height="20" rx="6" fill="#475569"/>
+  <rect x="420" y="128" width="64" height="60" rx="10" fill="#0f172a"/>
+  <rect x="432" y="140" width="40" height="8" rx="4" fill="#fb7185"/>
+  <circle cx="452" cy="170" r="34" fill="url(#glow)"/>
+  <circle cx="452" cy="170" r="5" fill="#fff1f2"/>
+  <path d="M452 188v-8" stroke="#e11d48" stroke-width="3"/>
+  <text x="36" y="376" fill="#be123c" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="700" font-size="18">LASER &amp; CNC</text>
+</svg>

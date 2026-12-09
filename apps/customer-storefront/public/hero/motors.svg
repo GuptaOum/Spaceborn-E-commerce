@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="Brushless motor with a propeller and an ESC">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fef3c7"/><stop offset="1" stop-color="#fffbeb"/></linearGradient>
+    <linearGradient id="bell" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b45309"/><stop offset=".5" stop-color="#f59e0b"/><stop offset="1" stop-color="#b45309"/></linearGradient>
+  </defs>
+  <rect width="640" height="400" rx="24" fill="url(#bg)"/>
+  <ellipse cx="260" cy="112" rx="200" ry="22" fill="#1f2937" opacity=".85"/>
+  <ellipse cx="260" cy="112" rx="200" ry="22" fill="none" stroke="#475569" stroke-width="3"/>
+  <rect x="190" y="130" width="140" height="120" rx="16" fill="url(#bell)"/>
+  <g stroke="#78350f" stroke-width="5" opacity=".45">
+    <path d="M206 150v84M230 150v84M254 150v84M278 150v84M302 150v84"/>
+  </g>
+  <rect x="236" y="98" width="48" height="36" rx="8" fill="#475569"/>
+  <circle cx="260" cy="112" r="10" fill="#e2e8f0"/>
+  <rect x="200" y="250" width="120" height="26" rx="6" fill="#334155"/>
+  <path d="M220 276v40M300 276v40" stroke="#334155" stroke-width="10" stroke-linecap="round"/>
+  <g transform="translate(410 190)">
+    <rect width="150" height="96" rx="12" fill="#1e293b"/>
+    <rect x="14" y="14" width="56" height="30" rx="5" fill="#334155"/>
+    <rect x="80" y="14" width="56" height="30" rx="5" fill="#334155"/>
+    <text x="75" y="76" fill="#fbbf24" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="18" text-anchor="middle">ESC 40A</text>
+  </g>
+  <path d="M330 230 C370 230 370 240 410 240" fill="none" stroke="#dc2626" stroke-width="6"/>
+  <path d="M330 244 C370 244 370 256 410 256" fill="none" stroke="#111827" stroke-width="6"/>
+  <path d="M330 258 C370 258 370 272 410 272" fill="none" stroke="#f59e0b" stroke-width="6"/>
+  <text x="36" y="376" fill="#b45309" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="700" font-size="18">MOTORS &amp; DRIVES</text>
+</svg>
