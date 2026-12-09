@@ -18,6 +18,8 @@
 #   destroy            terraform destroy, keeping the state bucket, ECR images and the two CloudFront
 #                      distributions (so the storefront and vendor URLs never change).
 #   tunnel [admin|db]  Port-forward the admin panel (8080) or Postgres (5433) over SSM.
+#   test               Run the API tests, database integration tests included, on CodeBuild against a
+#                      throwaway Postgres. Sends the working tree, so uncommitted changes are tested.
 #   secrets            Prompt for the Firebase service account file and Razorpay keys and store them in
 #                      Secrets Manager. Values are typed into this terminal only and never echoed.
 #
@@ -47,7 +49,7 @@ ok() { printf '\033[32m%s\033[0m\n' "$*"; }
 warn() { printf '\033[33m%s\033[0m\n' "$*"; }
 die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 aws_() { aws --region "$REGION" "$@"; }
 tf() { terraform -chdir="$TF_DIR" "$@"; }
@@ -185,6 +187,38 @@ cmd_start() {
   scale_services up
   echo
   ok "Storefront: http://$(tf_output public_url)"
+}
+
+cmd_test() {
+  local zip build_bucket build_id status stream
+  build_bucket="spaceborn-build-$(account_id)"
+  info "Packaging the working tree"
+  zip="$(mktemp -u).zip"
+  # Tracked and new files, without anything .gitignore excludes (node_modules, .env, build output).
+  (cd "$ROOT" && git ls-files -co --exclude-standard -z | python -c "
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
+    for name in sys.stdin.buffer.read().decode().split('\0'):
+        if name:
+            try: z.write(name)
+            except FileNotFoundError: pass
+" "$zip")
+  aws_ s3 cp "$zip" "s3://$build_bucket/src-test.zip" --only-show-errors
+  rm -f "$zip"
+
+  info "Running the tests on CodeBuild"
+  build_id="$(aws_ codebuild start-build --project-name "$BUILD_PROJECT"     --source-location-override "$build_bucket/src-test.zip" --buildspec-override ops/buildspec-test.yml     --query 'build.id' --output text)"
+  while :; do
+    sleep 20
+    status="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].buildStatus' --output text)"
+    echo "  $status"
+    [[ "$status" == "IN_PROGRESS" ]] || break
+  done
+  stream="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].logs.streamName' --output text)"
+  PYTHONUTF8=1 MSYS_NO_PATHCONV=1 aws_ logs get-log-events --start-from-head --log-group-name "/aws/codebuild/$BUILD_PROJECT" --log-stream-name "$stream"     --query 'events[].message' --output text | tr '	' '
+' | grep -aE 'Test Files|Tests |FAIL|✓ test|× |error TS' | tail -40
+  [[ "$status" == "SUCCEEDED" ]] || die "Tests $status. Full log: aws logs tail /aws/codebuild/$BUILD_PROJECT --log-stream-names $stream --region $REGION"
+  ok "All tests passed"
 }
 
 cmd_deploy() {
@@ -342,6 +376,7 @@ case "${1:-}" in
   destroy) cmd_destroy ;;
   tunnel) cmd_tunnel "${2:-admin}" ;;
   secrets) cmd_secrets "${2:-}" ;;
+  test) cmd_test ;;
   -h | --help | help) usage 0 ;;
   *) usage 1 ;;
 esac

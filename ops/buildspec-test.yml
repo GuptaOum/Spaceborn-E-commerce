@@ -1,0 +1,17 @@
+version: 0.2
+
+# Runs the API test suite, integration tests included, on CodeBuild against a throwaway
+# pgvector container, so nothing heavy runs on a developer machine. Started by `ops/spaceborn.sh test`.
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+    commands:
+      - docker run -d --name testpg -e POSTGRES_USER=spaceborn -e POSTGRES_PASSWORD=spaceborn -p 54329:5432 pgvector/pgvector:pg16
+      - npm ci --no-audit --no-fund
+  build:
+    commands:
+      - for i in $(seq 1 30); do docker exec testpg pg_isready -U spaceborn && break; sleep 2; done
+      - npm run typecheck
+      - TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=54329 npm test -w @spaceborn/api
