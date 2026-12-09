@@ -1,0 +1,2 @@
+# GitHub language stats: report migrations as plain SQL
+*.sql linguist-language=SQL
