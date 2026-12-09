@@ -18,6 +18,8 @@
 #   destroy            terraform destroy, keeping the state bucket, ECR images and the two CloudFront
 #                      distributions (so the storefront and vendor URLs never change).
 #   tunnel [admin|db]  Port-forward the admin panel (8080) or Postgres (5433) over SSM.
+#   secrets            Prompt for the Firebase service account file and Razorpay keys and store them in
+#                      Secrets Manager. Values are typed into this terminal only and never echoed.
 #
 # AWS credentials come from AWS_PROFILE, defaulting to aws_profile in terraform/terraform.tfvars.
 set -euo pipefail
@@ -45,7 +47,7 @@ ok() { printf '\033[32m%s\033[0m\n' "$*"; }
 warn() { printf '\033[33m%s\033[0m\n' "$*"; }
 die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 aws_() { aws --region "$REGION" "$@"; }
 tf() { terraform -chdir="$TF_DIR" "$@"; }
@@ -294,6 +296,39 @@ cmd_tunnel() {
     --parameters "host=$host,portNumber=$remote_port,localPortNumber=$local_port"
 }
 
+cmd_secrets() {
+  local sa_file key_id key_secret webhook_secret payload
+  sa_file="${1:-}"
+  [[ -n "$sa_file" ]] || read -r -p "Path to the Firebase service account JSON file: " sa_file
+  sa_file="${sa_file//\"/}"
+  [[ -f "$sa_file" ]] || die "File not found: $sa_file"
+  echo "Paste the Razorpay Key Id (rzp_test_...) and press Enter:"; read -r key_id
+  echo "Paste the Razorpay Key Secret and press Enter (it stays hidden):"; read -r -s key_secret; echo
+  echo "Razorpay webhook secret, or just press Enter to generate one:"; read -r -s webhook_secret; echo
+  if [[ -z "$webhook_secret" && -n "$key_id" ]]; then
+    webhook_secret="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    warn "Generated a webhook secret. Paste it into Razorpay > Webhooks when you add the webhook:"
+    echo "  $webhook_secret"
+  fi
+  if [[ -z "$key_id" ]]; then
+    warn "No Razorpay key: storing placeholders. Set payments_mock = true in terraform.tfvars until real keys are added."
+    key_id="REPLACE_ME"; key_secret="REPLACE_ME"; webhook_secret="REPLACE_ME"
+  fi
+  [[ "$key_id" == REPLACE_ME || ( "$key_id" == rzp_* && -n "$key_secret" ) ]] || die "Razorpay Key Id must start with rzp_ and the secret cannot be empty."
+  payload="$(SA_FILE="$sa_file" KEY_ID="$key_id" KEY_SECRET="$key_secret" WEBHOOK="$webhook_secret" python -c '
+import json, os
+sa = json.load(open(os.environ["SA_FILE"], encoding="utf-8"))
+assert sa.get("type") == "service_account", "not a service account file"
+print(json.dumps({
+  "FIREBASE_SERVICE_ACCOUNT_JSON": json.dumps(sa),
+  "RAZORPAY_KEY_ID": os.environ["KEY_ID"],
+  "RAZORPAY_KEY_SECRET": os.environ["KEY_SECRET"],
+  "RAZORPAY_WEBHOOK_SECRET": os.environ["WEBHOOK"],
+}))')"
+  aws_ secretsmanager put-secret-value --secret-id "$CLUSTER/app" --secret-string "$payload" --query VersionId --output text >/dev/null
+  ok "Stored in $CLUSTER/app. You can delete $sa_file now."
+}
+
 case "${1:-}" in
   bootstrap) cmd_bootstrap ;;
   up) cmd_up ;;
@@ -306,6 +341,7 @@ case "${1:-}" in
   status) cmd_status ;;
   destroy) cmd_destroy ;;
   tunnel) cmd_tunnel "${2:-admin}" ;;
+  secrets) cmd_secrets "${2:-}" ;;
   -h | --help | help) usage 0 ;;
   *) usage 1 ;;
 esac

@@ -201,3 +201,9 @@ variable "route53_zone_name" {
   description = "Route 53 hosted zone for domain_name in this account. Set it to have Terraform create the site's DNS records; leave empty to add them at your registrar from the dns_records output."
   default     = ""
 }
+
+variable "payments_mock" {
+  type        = bool
+  description = "Simulate payments instead of calling Razorpay. Off by default in prod; turn it on only for a demo stack that has no Razorpay keys yet."
+  default     = false
+}

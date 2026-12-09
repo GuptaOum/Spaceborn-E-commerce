@@ -147,7 +147,7 @@ locals {
     { name = "BEDROCK_TEXT_MODEL", value = "amazon.titan-embed-text-v2:0" },
     { name = "BEDROCK_IMAGE_MODEL", value = "amazon.titan-embed-image-v1" },
     # Non-prod stacks may run with mock payments until real Razorpay keys are put in the app secret.
-    { name = "PAYMENTS_ALLOW_MOCK", value = var.environment == "prod" ? "false" : "true" },
+    { name = "PAYMENTS_ALLOW_MOCK", value = tostring(var.environment != "prod" || var.payments_mock) },
     { name = "MAIL_PROVIDER", value = var.mail_from == "" ? "log" : "ses" },
     { name = "MAIL_FROM", value = var.mail_from },
     { name = "MAIL_CONFIGURATION_SET", value = aws_sesv2_configuration_set.main.configuration_set_name },
