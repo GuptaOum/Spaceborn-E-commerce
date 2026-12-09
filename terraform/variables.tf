@@ -207,3 +207,9 @@ variable "payments_mock" {
   description = "Simulate payments instead of calling Razorpay. Off by default in prod; turn it on only for a demo stack that has no Razorpay keys yet."
   default     = false
 }
+
+variable "allow_teardown" {
+  description = "Turn off deletion protection and the final RDS snapshot so terraform destroy can finish. Set only by down.sh."
+  type        = bool
+  default     = false
+}

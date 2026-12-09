@@ -52,8 +52,8 @@ resource "aws_db_instance" "main" {
   auto_minor_version_upgrade = true
   copy_tags_to_snapshot      = true
 
-  deletion_protection       = var.environment == "prod"
-  skip_final_snapshot       = var.environment != "prod"
+  deletion_protection       = var.environment == "prod" && !var.allow_teardown
+  skip_final_snapshot       = var.environment != "prod" || var.allow_teardown
   final_snapshot_identifier = "${local.name}-db-final"
 
   enabled_cloudwatch_logs_exports = ["postgresql"]

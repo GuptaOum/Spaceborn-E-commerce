@@ -10,7 +10,7 @@ resource "aws_lb" "public" {
   security_groups            = [aws_security_group.public_alb.id]
   subnets                    = aws_subnet.public[*].id
   drop_invalid_header_fields = true
-  enable_deletion_protection = var.environment == "prod"
+  enable_deletion_protection = var.environment == "prod" && !var.allow_teardown
 }
 
 resource "aws_lb_target_group" "storefront" {

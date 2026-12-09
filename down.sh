@@ -20,8 +20,13 @@ terraform -chdir="$TF_DIR" init -input=false -reconfigure -backend-config="bucke
 echo "Keeping the CloudFront distributions so the URLs stay the same next time..."
 release_cloudfront
 
+# Production keeps deletion protection on the database, load balancer and DynamoDB table, and RDS
+# takes a final snapshot. Turn those off first, or destroy stops halfway.
+echo "Lifting deletion protection..."
+terraform -chdir="$TF_DIR" apply -auto-approve -input=false -var allow_teardown=true   -target=aws_db_instance.main -target=aws_lb.public -target=aws_dynamodb_table.ai_memory
+
 echo "Running terraform destroy for everything else..."
-terraform -chdir="$TF_DIR" destroy -auto-approve -input=false
+terraform -chdir="$TF_DIR" destroy -auto-approve -input=false -var allow_teardown=true
 
 echo "=================================================="
 echo "Torn down. Only the two idle CloudFront distributions remain (no monthly fee)."

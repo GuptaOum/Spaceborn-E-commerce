@@ -179,7 +179,7 @@ resource "aws_dynamodb_table" "ai_memory" {
     enabled = true
   }
 
-  deletion_protection_enabled = var.environment == "prod"
+  deletion_protection_enabled = var.environment == "prod" && !var.allow_teardown
 }
 
 data "aws_iam_policy_document" "backend_ai_memory" {
