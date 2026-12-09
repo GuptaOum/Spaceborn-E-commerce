@@ -53,8 +53,4 @@ tfplan
 # Editor and local tooling metadata
 .vscode/
 .idea/
-CLAUDE.md
-AGENTS.md
-.cursor/*
-!.cursor/mcp.json
 

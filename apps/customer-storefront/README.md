@@ -1,20 +1,11 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Customer Storefront
 
-# Run and deploy your AI Studio app
+Next.js app where customers browse the city-scoped catalog, check out with Razorpay, track deliveries and upload CAD files for fabrication jobs. It talks to the API in `services/api`.
 
-This contains everything you need to run your app locally.
+## Run locally
 
-View your app in AI Studio: https://ai.studio/apps/a283e6bd-3ea4-4866-abb0-7d1d5fa0f27c
+Prerequisites: Node.js 22 and the API running on port 4000 (`npm run dev:api` from the repo root).
 
-## Run Locally
-
-**Prerequisites:**  Node.js
-
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+1. Install dependencies from the repo root: `npm ci`
+2. Copy `.env.example` to `.env.local` and fill in the Firebase web config. `API_ORIGIN` points at the API.
+3. Start the app from the repo root: `npm run dev:storefront` (serves http://localhost:3000)

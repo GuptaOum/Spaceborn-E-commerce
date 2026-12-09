@@ -61,10 +61,8 @@ All production infrastructure is managed via Terraform under [`terraform/`](file
 - **Vendor Portal**: Optimized catalog management, inventory adjustments, and order fulfillment dashboards for partner suppliers.
 - **Admin Portal**: Integrated platform telemetry, payment monitoring, and operational controls.
 
-### C. Tooling & MCP Server Setup
-- **Render & Cloud MCPs**: Added Render MCP configuration (`https://mcp.render.com/mcp`) enabling direct inspection, metrics querying, and deploy orchestration from Cursor, Claude Desktop, and Antigravity.
-- **Repository-Level Config**: Configured [`mcp.json`](file:///D:/spacebornecomm/spacebornecomprod/mcp.json) and [`.cursor/mcp.json`](file:///D:/spacebornecomm/spacebornecomprod/.cursor/mcp.json) in the project root.
-- **Credential Protection**: Hardened [`.gitignore`](file:///D:/spacebornecomm/spacebornecomprod/.gitignore) with strict ignore rules for `terraform.tfvars`, `*.tfplan`, `*.pem`, `.env*`, and `mcp.json`.
+### C. Repository Hygiene
+- **Credential Protection**: Hardened [`.gitignore`](../.gitignore) with strict ignore rules for `terraform.tfvars`, `*.tfplan`, `*.pem` and `.env*`.
 
 ---
 

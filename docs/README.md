@@ -16,12 +16,8 @@ Welcome to the **Spaceborn Documentation Hub**. This directory contains the comp
   The definitive technical manual: monorepo workspaces, PostgreSQL schema, 100-item catalog across 4 cities, security model, and AWS resource specifications.
 
 ### 🛡️ Authentication & Role Breakdown
-- [**`agent-memory/INFRA_AND_AUTH_ARCHITECTURE.md`**](./agent-memory/INFRA_AND_AUTH_ARCHITECTURE.md)  
+- [**`AUTH_AND_INFRASTRUCTURE.md`**](./AUTH_AND_INFRASTRUCTURE.md)  
   Detailed guide on how **Customer**, **Vendor**, and **Admin** authenticate, sign-in endpoints, Air-Gapped SSM tunnel access, and developer whitelist fallback logic.
-
-### 📋 Project Memory & Handoff
-- [**`agent-memory/HANDOFF.md`**](./agent-memory/HANDOFF.md)  
-  Engineering context, business decisions, and evolutionary history of the platform.
 
 ### 🗺️ Visual Architecture Diagram
 - [**`architecture.svg`**](./architecture.svg)  
