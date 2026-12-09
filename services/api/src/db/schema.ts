@@ -1,4 +1,4 @@
-import { bigint, bigserial, boolean, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, doublePrecision, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 // Typed table definitions for Drizzle. The SQL files in migrations/ stay the source of truth for the
 // schema; tables are added here as each module moves to the query builder.
@@ -21,8 +21,18 @@ export const stores = pgTable('stores', {
   id: uuid('id').primaryKey().defaultRandom(),
   ownerId: text('owner_id').notNull(),
   name: text('name').notNull(),
+  phone: text('phone').notNull(),
+  gstin: text('gstin'),
+  addressLine: text('address_line').notNull(),
   city: text('city').notNull(),
+  pincode: text('pincode').notNull(),
+  latitude: doublePrecision('latitude').notNull(),
+  longitude: doublePrecision('longitude').notNull(),
+  deliveryRadiusKm: numeric('delivery_radius_km', { precision: 5, scale: 2, mode: 'number' }).notNull().default(5),
+  avgPrepMinutes: integer('avg_prep_minutes').notNull().default(8),
   status: text('status').notNull(),
+  isOnline: boolean('is_online').notNull().default(false),
+  reviewNote: text('review_note'),
   ...timestamps,
 });
 
@@ -59,8 +69,54 @@ export const products = pgTable('products', {
   id: uuid('id').primaryKey().defaultRandom(),
   sku: text('sku').notNull(),
   name: text('name').notNull(),
+  categoryId: text('category_id').notNull(),
+  imageUrl: text('image_url'),
+  mrp: numeric('mrp', { precision: 10, scale: 2, mode: 'number' }).notNull(),
   imageKey: text('image_key'),
   isActive: boolean('is_active').notNull().default(true),
+});
+
+export const inventory = pgTable(
+  'inventory',
+  {
+    storeId: uuid('store_id').notNull(),
+    productId: uuid('product_id').notNull(),
+    price: numeric('price', { precision: 10, scale: 2, mode: 'number' }).notNull(),
+    stock: integer('stock').notNull(),
+    isListed: boolean('is_listed').notNull().default(true),
+    holdKind: text('hold_kind'),
+    holdReason: text('hold_reason'),
+    heldAt: timestamp('held_at', { withTimezone: true, mode: 'date' }),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.storeId, t.productId] })],
+);
+
+export const storeMessages = pgTable('store_messages', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  storeId: uuid('store_id').notNull(),
+  senderRole: text('sender_role').notNull(),
+  senderId: text('sender_id').notNull(),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const serviceListings = pgTable('service_listings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  storeId: uuid('store_id').notNull(),
+  kind: text('kind').notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  materials: text('materials').array().notNull(),
+  maxXmm: integer('max_x_mm').notNull(),
+  maxYmm: integer('max_y_mm').notNull(),
+  maxZmm: integer('max_z_mm').notNull(),
+  startingPrice: numeric('starting_price', { precision: 10, scale: 2, mode: 'number' }).notNull(),
+  turnaroundHours: integer('turnaround_hours').notNull(),
+  status: text('status').notNull(),
+  reviewNote: text('review_note'),
+  isActive: boolean('is_active').notNull().default(true),
+  ...timestamps,
 });
 
 export const productReviews = pgTable('product_reviews', {
@@ -77,7 +133,10 @@ export const orders = pgTable('orders', {
   id: uuid('id').primaryKey().defaultRandom(),
   orderNumber: bigint('order_number', { mode: 'number' }).notNull(),
   customerId: text('customer_id').notNull(),
+  storeId: uuid('store_id'),
   status: text('status').notNull(),
+  itemsTotal: numeric('items_total', { precision: 10, scale: 2, mode: 'number' }),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true, mode: 'date' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
 
@@ -85,4 +144,11 @@ export const orderItems = pgTable('order_items', {
   orderId: uuid('order_id').notNull(),
   productId: uuid('product_id').notNull(),
   sku: text('sku').notNull(),
+  quantity: integer('quantity').notNull(),
+});
+
+export const fabJobs = pgTable('fab_jobs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  storeId: uuid('store_id'),
+  status: text('status').notNull(),
 });
