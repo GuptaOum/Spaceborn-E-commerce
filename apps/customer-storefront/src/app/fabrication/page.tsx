@@ -40,17 +40,26 @@ function JobForm({ service, onDone, onCancel }: { service: ServiceListing; onDon
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm, clearForm] = useDraft(`${draftKey}:form`, {
+  // What to make is per shop (materials differ); who it ships to is shared by every shop and both
+  // services, so switching between 3D printing and CNC never asks for the address twice.
+  const [job, setJob, clearJob] = useDraft(`${draftKey}:job`, {
     material: service.materials[0] ?? '',
     quantity: '1',
     notes: '',
+  });
+  const [contact, setContact] = useDraft('fab:contact', {
     fullName: currentUser?.fullName ?? '',
     phone: '',
     line1: '',
     city: location.label === 'Current location' ? '' : location.label,
     pincode: location.pincode,
   });
-  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((prev) => ({ ...prev, [k]: e.target.value }));
+  const form = { ...job, ...contact };
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => {
+    const value = e.target.value;
+    if (k in job) setJob((prev) => ({ ...prev, [k]: value }));
+    else setContact((prev) => ({ ...prev, [k]: value }));
+  };
 
   const onFiles = async (list: FileList | null) => {
     if (!list?.length) return;
@@ -104,7 +113,7 @@ function JobForm({ service, onDone, onCancel }: { service: ServiceListing; onDon
       });
       clearFiles();
       clearFormat();
-      clearForm();
+      clearJob();
       onDone();
     } catch (err) {
       const message = (err as Error).message;
@@ -367,7 +376,8 @@ export default function FabricationPage() {
   const { user, loading } = useAuth();
   const { location, locateMe } = useStore();
   const [kind, setKind] = useDraft<ServiceKind>('fab:kind', '3d_printing');
-  const [selectedId, setSelectedId] = useDraft<string | null>('fab:selected', null);
+  // Each service remembers its own open shop, so switching tabs and back returns to the same form.
+  const [selectedId, setSelectedId] = useDraft<string | null>(`fab:selected:${kind}`, null);
   const [locating, setLocating] = useState(false);
   const [locateError, setLocateError] = useState<string | null>(null);
   const jobsRef = useRef<HTMLDivElement>(null);
@@ -425,10 +435,7 @@ export default function FabricationPage() {
         {(['3d_printing', 'cnc'] as const).map((k) => (
           <button
             key={k}
-            onClick={() => {
-              setKind(k);
-              setSelected(null);
-            }}
+            onClick={() => setKind(k)}
             className={`rounded-full px-4 py-2 text-sm font-bold ${kind === k ? 'bg-sb-brand text-white' : 'bg-white text-sb-ink'}`}
           >
             {SERVICE_KIND_LABEL[k]}
