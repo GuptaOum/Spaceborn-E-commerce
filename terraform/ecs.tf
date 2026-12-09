@@ -18,7 +18,7 @@ resource "aws_ecs_cluster_capacity_providers" "main" {
 }
 
 resource "aws_cloudwatch_log_group" "service" {
-  for_each          = toset(["api", "worker", "migrate", "storefront", "vendor-hub", "admin-panel", "copilot", "cad-worker", "kafka", "consumer"])
+  for_each          = toset(["api", "worker", "migrate", "storefront", "vendor-hub", "admin-panel", "copilot", "cad-worker", "consumer"])
   name              = "/ecs/${local.name}/${each.key}"
   retention_in_days = var.log_retention_days
 }
@@ -174,7 +174,7 @@ locals {
   image = { for k, repo in aws_ecr_repository.app : k => "${repo.repository_url}:${var.image_tag}" }
 
   # `discovery` registers the tasks as <name>.spaceborn.internal. `min_healthy`/`max_percent` control
-  # rolling deploys; Kafka is stopped before its replacement starts so two brokers never share a name.
+  # rolling deploys. Kafka is Amazon MSK (streams_ai.tf), not an ECS service.
   services = {
     api = {
       image         = local.image["api"], cpu = 512, memory = 1024, port = 4000
@@ -211,13 +211,6 @@ locals {
       task_role = aws_iam_role.cad_worker_task.arn, sg = aws_security_group.worker.id
       desired   = 1, target_groups = []
       discovery = null, min_healthy = 100, max_percent = 200
-    }
-    kafka = {
-      image     = var.kafka_image, cpu = 512, memory = 2048, port = 9092
-      command   = null, environment = local.kafka_environment, secrets = []
-      task_role = aws_iam_role.kafka_task.arn, sg = aws_security_group.kafka.id
-      desired   = 1, target_groups = []
-      discovery = "kafka", min_healthy = 0, max_percent = 100
     }
     storefront = {
       image     = local.image["storefront"], cpu = 512, memory = 1024, port = 3000
@@ -258,20 +251,8 @@ resource "aws_ecs_task_definition" "service" {
     cpu_architecture        = "X86_64"
   }
 
-  # The volume is attached when the service launches the task (see volume_configuration below).
-  dynamic "volume" {
-    for_each = each.key == "kafka" && var.kafka_persistent_storage ? [1] : []
-    content {
-      name                = "kafka-data"
-      configure_at_launch = true
-    }
-  }
-
   container_definitions = jsonencode([{
-    name = each.key
-    # An attached EBS volume is owned by root, so the broker runs as root only when persistence is on.
-    user         = each.key == "kafka" && var.kafka_persistent_storage ? "0" : null
-    mountPoints  = each.key == "kafka" && var.kafka_persistent_storage ? [{ sourceVolume = "kafka-data", containerPath = "/var/lib/kafka/data", readOnly = false }] : []
+    name         = each.key
     image        = each.value.image
     essential    = true
     command      = each.value.command
@@ -329,20 +310,6 @@ resource "aws_ecs_service" "service" {
   deployment_circuit_breaker {
     enable   = true
     rollback = true
-  }
-
-  dynamic "volume_configuration" {
-    for_each = each.key == "kafka" && var.kafka_persistent_storage ? [1] : []
-    content {
-      name = "kafka-data"
-      managed_ebs_volume {
-        role_arn         = aws_iam_role.ecs_volumes[0].arn
-        size_in_gb       = var.kafka_volume_gb
-        volume_type      = "gp3"
-        encrypted        = true
-        file_system_type = "ext4"
-      }
-    }
   }
 
   lifecycle {

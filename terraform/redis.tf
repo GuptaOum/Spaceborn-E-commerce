@@ -1,7 +1,6 @@
 # Redis: catalog cache, rate limits and the Celery broker for CAD jobs. Postgres remains the source of
-# truth for orders. By default one node keeps the bill small (a cache miss is just a query). Set
-# redis_multi_az = true for a replica in a second AZ with automatic failover, which also keeps queued
-# CAD jobs available when a node or its AZ fails.
+# truth for orders. A replica in a second AZ with automatic failover keeps the cache and queued CAD jobs
+# available when a node or its AZ fails. Set redis_multi_az = false for a single cheaper node.
 
 resource "aws_security_group" "redis" {
   name        = "${local.name}-redis"

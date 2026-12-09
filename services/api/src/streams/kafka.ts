@@ -28,6 +28,7 @@ export function kafkaClient(clientId: string): Kafka {
   return new Kafka({
     clientId,
     brokers: config.KAFKA_BROKERS.split(',').map((b) => b.trim()).filter(Boolean),
+    ssl: config.KAFKA_SSL,
     connectionTimeout: 3000,
     requestTimeout: 10_000,
     retry: { retries: 3, initialRetryTime: 300 },
@@ -68,7 +69,10 @@ export async function ensureTopics(client: Kafka, numPartitions = 3) {
   const admin = client.admin();
   await admin.connect();
   try {
-    await admin.createTopics({ waitForLeaders: true, topics: Object.values(TOPICS).map((topic) => ({ topic, numPartitions })) });
+    await admin.createTopics({
+      waitForLeaders: true,
+      topics: Object.values(TOPICS).map((topic) => ({ topic, numPartitions, replicationFactor: config.KAFKA_REPLICATION_FACTOR })),
+    });
   } finally {
     await admin.disconnect().catch(() => undefined);
   }

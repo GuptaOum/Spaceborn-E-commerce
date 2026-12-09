@@ -64,6 +64,10 @@ const schema = z.object({
   // Comma-separated brokers inside the VPC. Unset: nothing is streamed and the outbox relay stays idle.
   KAFKA_BROKERS: z.string().optional().transform(unset),
   KAFKA_TOPIC_PREFIX: z.string().regex(/^[a-z0-9._-]+$/).default('spaceborn'),
+  // Amazon MSK accepts clients over TLS (port 9094); the local docker-compose broker is plaintext.
+  KAFKA_SSL: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // Copies of each partition when a topic is created: 3 on MSK, 1 on a single local broker.
+  KAFKA_REPLICATION_FACTOR: z.coerce.number().int().min(1).max(5).default(1),
   // Hands fabrication uploads to the Python CAD worker (Celery) over REDIS_URL.
   CAD_ANALYSIS_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   CELERY_CAD_QUEUE: z.string().regex(/^[\w.-]+$/).default('cad'),

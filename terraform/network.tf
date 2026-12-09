@@ -86,6 +86,16 @@ resource "aws_route_table_association" "app" {
   route_table_id = aws_route_table.app[count.index].id
 }
 
+# Amazon MSK needs one broker subnet per AZ and three brokers for replication factor 3, so its
+# subnets span three AZs even though the app tier uses two. They route only inside the VPC.
+resource "aws_subnet" "msk" {
+  count             = 3
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = cidrsubnet(var.vpc_cidr, 8, 30 + count.index)
+  availability_zone = data.aws_availability_zones.available.names[count.index]
+  tags              = { Name = "${local.name}-msk-${data.aws_availability_zones.available.names[count.index]}", Tier = "msk" }
+}
+
 resource "aws_route_table" "db" {
   vpc_id = aws_vpc.main.id
   tags   = { Name = "${local.name}-db" }
@@ -104,4 +114,10 @@ resource "aws_vpc_endpoint" "s3" {
   vpc_endpoint_type = "Gateway"
   route_table_ids   = aws_route_table.app[*].id
   tags              = { Name = "${local.name}-s3" }
+}
+
+resource "aws_route_table_association" "msk" {
+  count          = length(aws_subnet.msk)
+  subnet_id      = aws_subnet.msk[count.index].id
+  route_table_id = aws_route_table.db.id
 }

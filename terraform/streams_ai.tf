@@ -1,4 +1,4 @@
-# Copilot (FastAPI + LangGraph on Bedrock), Kafka (KRaft, single broker), the analytics consumer and
+# Copilot (FastAPI + LangGraph on Bedrock), Kafka (Amazon MSK, three brokers), the analytics consumer and
 # the Celery CAD worker. Internal services find each other through Cloud Map DNS: <name>.spaceborn.internal.
 
 resource "aws_service_discovery_private_dns_namespace" "internal" {
@@ -8,7 +8,7 @@ resource "aws_service_discovery_private_dns_namespace" "internal" {
 }
 
 resource "aws_service_discovery_service" "internal" {
-  for_each = toset(["api", "copilot", "kafka"])
+  for_each = toset(["api", "copilot"])
   name     = each.key
 
   dns_config {
@@ -28,7 +28,7 @@ resource "aws_service_discovery_service" "internal" {
 
 locals {
   internal_domain = aws_service_discovery_private_dns_namespace.internal.name
-  kafka_bootstrap = "kafka.${local.internal_domain}:9092"
+  kafka_bootstrap = aws_msk_cluster.kafka.bootstrap_brokers_tls
   copilot_url     = "http://copilot.${local.internal_domain}:8000"
   # "global.amazon.nova-2-lite-v1:0" -> "amazon.nova-2-lite-v1:0"
   copilot_base_model = replace(var.copilot_model_id, "/^(global|us|eu|apac|jp|au)\\./", "")
@@ -64,25 +64,15 @@ resource "aws_vpc_security_group_ingress_rule" "copilot_from_api" {
 
 resource "aws_security_group" "kafka" {
   name        = "${local.name}-kafka"
-  description = "Kafka broker, reachable from the API, worker and consumer"
+  description = "Amazon MSK brokers, reachable over TLS from the API, worker and consumer"
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "Kafka clients"
-    from_port       = 9092
-    to_port         = 9092
+    description     = "Kafka clients (TLS)"
+    from_port       = 9094
+    to_port         = 9094
     protocol        = "tcp"
     security_groups = [aws_security_group.api.id, aws_security_group.worker.id]
-  }
-
-  # The broker advertises its Cloud Map name, which resolves to this task. Traffic from the task to
-  # that address is checked against this group, so the broker must be allowed to reach itself.
-  ingress {
-    description = "Broker to its own advertised address"
-    from_port   = 9092
-    to_port     = 9092
-    protocol    = "tcp"
-    self        = true
   }
 
   egress {
@@ -92,15 +82,75 @@ resource "aws_security_group" "kafka" {
     protocol    = "-1"
     cidr_blocks = [var.vpc_cidr]
   }
+}
 
-  # Fargate pulls the image and ships logs through the task's own network interface.
-  egress {
-    description = "Image pull and CloudWatch Logs (HTTPS through NAT)"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+# ---------------------------------------------------------------------------------------------
+# Amazon MSK: three brokers in three AZs. Every partition has three copies and a write is acknowledged
+# only once two of them have it (acks=all, min.insync.replicas=2), so losing a broker or an AZ loses
+# no events. Clients connect over TLS inside the VPC; the security group limits who can connect.
+
+resource "aws_cloudwatch_log_group" "msk" {
+  name              = "/msk/${local.name}"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_msk_configuration" "kafka" {
+  name           = "${local.name}-kafka"
+  kafka_versions = [var.msk_kafka_version]
+
+  server_properties = <<-EOT
+    auto.create.topics.enable = true
+    default.replication.factor = 3
+    min.insync.replicas = 2
+    num.partitions = 3
+    log.retention.hours = 168
+    unclean.leader.election.enable = false
+  EOT
+}
+
+resource "aws_msk_cluster" "kafka" {
+  cluster_name           = "${local.name}-kafka"
+  kafka_version          = var.msk_kafka_version
+  number_of_broker_nodes = 3
+
+  broker_node_group_info {
+    instance_type   = var.msk_instance_type
+    client_subnets  = aws_subnet.msk[*].id
+    security_groups = [aws_security_group.kafka.id]
+
+    storage_info {
+      ebs_storage_info {
+        volume_size = var.msk_volume_gb
+      }
+    }
   }
+
+  configuration_info {
+    arn      = aws_msk_configuration.kafka.arn
+    revision = aws_msk_configuration.kafka.latest_revision
+  }
+
+  encryption_info {
+    encryption_in_transit {
+      client_broker = "TLS"
+      in_cluster    = true
+    }
+  }
+
+  client_authentication {
+    unauthenticated = true
+  }
+
+  logging_info {
+    broker_logs {
+      cloudwatch_logs {
+        enabled   = true
+        log_group = aws_cloudwatch_log_group.msk.name
+      }
+    }
+  }
+
+  tags = { Name = "${local.name}-kafka" }
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -234,16 +284,10 @@ resource "aws_iam_role_policy" "cad_worker_s3" {
 }
 
 # The broker needs no AWS access at all; the role only carries ECS Exec for debugging.
-resource "aws_iam_role" "kafka_task" {
-  name               = "${local.name}-kafka-task"
-  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
-}
-
 resource "aws_iam_role_policy" "ecs_exec_extra" {
   for_each = {
     copilot    = aws_iam_role.copilot_task.id
     cad_worker = aws_iam_role.cad_worker_task.id
-    kafka      = aws_iam_role.kafka_task.id
   }
   name   = "ecs-exec"
   role   = each.value
@@ -281,37 +325,14 @@ locals {
     { name = "DB_PASSWORD", valueFrom = "${local.db_secret_arn}:password::" },
   ]
 
-  # Single KRaft node acting as broker and controller. The log lives on the task disk and is wiped when
-  # the task is replaced. The relay marks an outbox row streamed once the broker acks it, so a wiped
-  # broker loses analytics that had not been consumed yet. Checkout and payments do not use this log.
-  # Consumers dedupe by event id, so a replayed event is applied once.
-  kafka_environment = [
-    { name = "CLUSTER_ID", value = "c3BhY2Vib3JuLWthZmthMQ" },
-    { name = "KAFKA_NODE_ID", value = "1" },
-    { name = "KAFKA_PROCESS_ROLES", value = "broker,controller" },
-    { name = "KAFKA_LISTENERS", value = "PLAINTEXT://:9092,CONTROLLER://:9093" },
-    { name = "KAFKA_ADVERTISED_LISTENERS", value = "PLAINTEXT://${local.kafka_bootstrap}" },
-    { name = "KAFKA_CONTROLLER_LISTENER_NAMES", value = "CONTROLLER" },
-    { name = "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP", value = "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT" },
-    { name = "KAFKA_CONTROLLER_QUORUM_VOTERS", value = "1@localhost:9093" },
-    { name = "KAFKA_INTER_BROKER_LISTENER_NAME", value = "PLAINTEXT" },
-    { name = "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR", value = "1" },
-    { name = "KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR", value = "1" },
-    { name = "KAFKA_TRANSACTION_STATE_LOG_MIN_ISR", value = "1" },
-    { name = "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS", value = "0" },
-    { name = "KAFKA_NUM_PARTITIONS", value = "3" },
-    { name = "KAFKA_LOG_RETENTION_HOURS", value = "168" },
-    { name = "KAFKA_AUTO_CREATE_TOPICS_ENABLE", value = "true" },
-    { name = "KAFKA_LOG_DIRS", value = var.kafka_persistent_storage ? "/var/lib/kafka/data" : "/tmp/kafka-logs" },
-    { name = "KAFKA_HEAP_OPTS", value = "-Xms512m -Xmx768m" },
-  ]
-
   streams_backend_environment = [
     # CloudFront and the ALB each append to X-Forwarded-For; the API must skip both to see the viewer.
     { name = "TRUST_PROXY_HOPS", value = local.cloudfront_enabled ? "2" : "1" },
     { name = "COPILOT_URL", value = local.copilot_url },
     { name = "AI_MEMORY_TABLE", value = aws_dynamodb_table.ai_memory.name },
     { name = "KAFKA_BROKERS", value = local.kafka_bootstrap },
+    { name = "KAFKA_SSL", value = "true" },
+    { name = "KAFKA_REPLICATION_FACTOR", value = "3" },
     { name = "KAFKA_TOPIC_PREFIX", value = "spaceborn" },
     { name = "CAD_ANALYSIS_ENABLED", value = "true" },
     { name = "CELERY_CAD_QUEUE", value = "cad" },
@@ -320,30 +341,6 @@ locals {
   streams_backend_secrets = [
     { name = "COPILOT_TOKEN", valueFrom = aws_secretsmanager_secret.copilot_token.arn },
   ]
-}
-
-# ---------------------------------------------------------------------------------------------
-# Kafka persistence (opt in with kafka_persistent_storage). ECS creates and attaches an encrypted gp3
-# volume to the broker task, so topics and consumer offsets survive a task replacement. It is still a
-# single broker: for replication across AZs, move to Amazon MSK or a three-broker KRaft quorum.
-
-resource "aws_iam_role" "ecs_volumes" {
-  count = var.kafka_persistent_storage ? 1 : 0
-  name  = "${local.name}-ecs-volumes"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Action    = "sts:AssumeRole"
-      Principal = { Service = "ecs.amazonaws.com" }
-    }]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "ecs_volumes" {
-  count      = var.kafka_persistent_storage ? 1 : 0
-  role       = aws_iam_role.ecs_volumes[0].name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRolePolicyForVolumes"
 }
 
 # ---------------------------------------------------------------------------------------------

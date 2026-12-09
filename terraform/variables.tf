@@ -153,12 +153,6 @@ variable "copilot_max_count" {
   default = 4
 }
 
-variable "kafka_image" {
-  type        = string
-  description = "Kafka broker image (KRaft mode). kafkajs speaks the 3.x protocol, so stay on 3.x."
-  default     = "apache/kafka:3.9.1"
-}
-
 variable "log_retention_days" {
   type    = number
   default = 30
@@ -166,23 +160,28 @@ variable "log_retention_days" {
 
 variable "redis_multi_az" {
   type        = bool
-  default     = false
+  default     = true
   description = "Add a Redis replica in a second AZ with automatic failover (about double the cache cost)."
-}
-
-variable "kafka_persistent_storage" {
-  type        = bool
-  default     = false
-  description = "Keep Kafka data on an EBS volume so topics survive task replacement. Off by default; see streams_ai.tf."
-}
-
-variable "kafka_volume_gb" {
-  type    = number
-  default = 20
 }
 
 variable "alert_email" {
   type        = string
   default     = ""
   description = "Email address subscribed to operational alarms. Leave empty to create the topic without a subscriber."
+}
+
+variable "msk_kafka_version" {
+  type        = string
+  description = "Amazon MSK Kafka version. kafkajs speaks the 3.x protocol."
+  default     = "3.6.0"
+}
+
+variable "msk_instance_type" {
+  type    = string
+  default = "kafka.t3.small"
+}
+
+variable "msk_volume_gb" {
+  type    = number
+  default = 20
 }
