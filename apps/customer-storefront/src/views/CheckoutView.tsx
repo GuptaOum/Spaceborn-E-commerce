@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, ArrowLeft, Loader2, Lock, ShieldCheck, Store } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Building2, CheckCircle2, Loader2, Lock, ShieldCheck, Store } from 'lucide-react';
 import { api, ApiError, newIdempotencyKey } from '@spaceborn/web-core/api';
 import { useDraft } from '@spaceborn/web-core/use-draft';
 import { cityKey } from '@spaceborn/web-core/city';
@@ -10,6 +10,7 @@ import type { CartResolution, CheckoutPayment, Order } from '@spaceborn/web-core
 import { useStore } from '../context/StoreContext';
 import { payWithRazorpay } from '../lib/razorpay';
 import type { AppView } from '../types';
+import { CheckoutSteps, Panel, SummaryRow, SummaryTotal, fieldClass, press, primaryButton, rupees } from '../components/CheckoutShell';
 
 interface PlaceOrderResponse {
   order: Order;
@@ -34,7 +35,7 @@ const normalizePhone = (value: string) => value.replace(/\D/g, '').slice(-10);
 
 export function CheckoutView({ onNavigate }: CheckoutViewProps) {
   const router = useRouter();
-  const { cart, clearCart, removeFromCart, currentUser, authLoading, location, catalogStatus } = useStore();
+  const { cart, clearCart, removeFromCart, currentUser, authLoading, location, catalogStatus, gstDetails, setGstDetails } = useStore();
   const [resolution, setResolution] = useState<CartResolution | null>(null);
   const [resolving, setResolving] = useState(false);
 
@@ -212,20 +213,20 @@ export function CheckoutView({ onNavigate }: CheckoutViewProps) {
 
   if (!cart.length) {
     return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center">
-        <h2 className="mb-4 text-xl font-bold text-sb-ink">Your cart is empty</h2>
-        <button
-          onClick={() => navigateTo('catalog')}
-          className="rounded-lg bg-sb-brand px-6 py-2.5 font-medium text-white shadow-sm transition hover:bg-sb-brand-strong"
-        >
-          Browse Components
-        </button>
+      <div className="min-h-screen bg-sb-canvas py-12">
+        <div className="mx-auto max-w-md px-4">
+          <Panel>
+            <div className="space-y-3 py-6 text-center">
+              <h1 className="text-lg font-bold text-sb-ink">Your cart is empty</h1>
+              <button onClick={() => navigateTo('catalog')} className={`${primaryButton} mx-auto w-auto px-6`}>
+                Browse products
+              </button>
+            </div>
+          </Panel>
+        </div>
       </div>
     );
   }
-
-  const fieldClass =
-    'mt-1.5 w-full rounded-lg border border-sb-line/70 bg-white px-3 py-2 sm:py-2.5 text-sm text-sb-ink outline-none transition focus:border-sb-brand focus:ring-2 focus:ring-sb-brand/10';
 
   const field = (label: string, key: keyof AddressForm, props: React.InputHTMLAttributes<HTMLInputElement> = {}, wide = false) => (
     <label className={`text-xs font-semibold text-sb-muted ${wide ? 'sm:col-span-2' : ''}`}>
@@ -234,197 +235,235 @@ export function CheckoutView({ onNavigate }: CheckoutViewProps) {
     </label>
   );
 
+  const handleGstinChange = (val: string) => {
+    const gstin = val.toUpperCase().replace(/\s/g, '').slice(0, 15);
+    const verified = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin);
+    setGstDetails({ ...gstDetails, gstin, verified, stateCode: gstin.slice(0, 2) });
+  };
+
+  const units = cart.reduce((s, i) => s + i.quantity, 0);
+
   return (
-    <div className="min-h-screen bg-sb-canvas py-4 sm:py-8">
-      <div className="mx-auto flex max-w-5xl flex-col gap-4 sm:gap-6 px-3 sm:px-4 md:flex-row">
-        <form onSubmit={handlePayment} className="flex-1 space-y-4 sm:space-y-5 rounded-2xl sm:rounded-3xl border border-sb-line/60 bg-sb-card p-4 sm:p-6 shadow-sm">
-          <button
-            type="button"
-            onClick={() => navigateTo('cart')}
-            className="flex items-center gap-2 text-sm font-medium text-sb-muted transition hover:text-sb-ink"
-          >
-            <ArrowLeft className="h-4 w-4" /> Back to cart
-          </button>
+    <div className="min-h-screen bg-sb-canvas py-4 text-sb-ink sm:py-8">
+      <div className="mx-auto max-w-6xl px-3 sm:px-4">
+        <CheckoutSteps current={isProcessing ? 3 : 2} />
 
-          <h1 className="flex items-center gap-2 text-xl font-bold text-sb-ink">
-            <Lock className="h-5 w-5 text-sb-brand" /> Secure Checkout
-          </h1>
+        <form onSubmit={handlePayment} className="grid grid-cols-1 items-start gap-4 sm:gap-6 lg:grid-cols-12">
+          <div className="space-y-4 sm:space-y-6 lg:col-span-8">
+            {!authLoading && !currentUser && (
+              <div className="rounded-xl border border-sb-line/60 bg-sb-card p-3 text-sm text-sb-ink">
+                You need to{' '}
+                <button type="button" onClick={() => router.push('/auth?next=/checkout')} className="font-bold text-sb-brand underline">
+                  sign in
+                </button>{' '}
+                before placing an order.
+              </div>
+            )}
 
-          {!authLoading && !currentUser && (
-            <div className="rounded-lg border border-sb-line bg-white p-3 text-sm text-sb-ink">
-              You need to{' '}
-              <button type="button" onClick={() => router.push('/auth?next=/checkout')} className="font-bold text-sb-brand underline">
-                sign in
-              </button>{' '}
-              before placing an order.
-            </div>
-          )}
+            {errorMessage && (
+              <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
 
-          {errorMessage && (
-            <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
+            <Panel
+              step={2}
+              title="Shipping address"
+              action={
+                <button type="button" onClick={() => navigateTo('cart')} className={`flex items-center gap-1 text-xs font-bold text-sb-muted hover:text-sb-ink cursor-pointer ${press}`}>
+                  <ArrowLeft className="h-3.5 w-3.5" /> Back to cart
+                </button>
+              }
+            >
+              <p className="mb-4 text-xs text-sb-muted">
+                The rider goes to the pin in the header ({location.label}), so City and PIN should match it.
+                {resolution?.store
+                  ? ` Arrives in about ${resolution.store.etaMinutes} min${(resolution.deliveries ?? 1) > 1 ? `, in ${resolution.deliveries} deliveries` : ''}.`
+                  : resolving
+                    ? ' Checking stock near you…'
+                    : ''}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {field('Full name *', 'fullName', { autoComplete: 'name', required: true, minLength: 2 })}
+                {field('Mobile number *', 'phone', { autoComplete: 'tel', type: 'tel', required: true, placeholder: '98765 43210' })}
+                {field('Flat / house no., building, street *', 'line1', { autoComplete: 'address-line1', required: true, minLength: 3 }, true)}
+                {field('Area / locality', 'line2', { autoComplete: 'address-line2' })}
+                {field('Landmark', 'landmark')}
+                {field('City *', 'city', { autoComplete: 'address-level2', required: true })}
+                {field('PIN code *', 'pincode', { autoComplete: 'postal-code', inputMode: 'numeric', maxLength: 6, required: true })}
+              </div>
 
-          <div>
-            <h2 className="mb-1 font-semibold text-sb-ink">Delivery details</h2>
-            <p className="mb-3 text-xs text-sb-muted">
-              The rider is sent to the pin in the header ({location.label}), not to a street we look up. City and PIN should match that pin. Delivering to <b>{location.label}</b>
-              {resolution?.store
-                ? ` · about ${resolution.store.etaMinutes} min${(resolution.deliveries ?? 1) > 1 ? `, ${resolution.deliveries} deliveries` : ''}`
-                : resolving
-                  ? ' · checking stock near you…'
-                  : ''}
-              .
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {field('Full Name *', 'fullName', { autoComplete: 'name', required: true, minLength: 2 })}
-              {field('Mobile Number *', 'phone', { autoComplete: 'tel', type: 'tel', required: true, placeholder: '98765 43210' })}
-              {field('Flat / House No., Building, Street *', 'line1', { autoComplete: 'address-line1', required: true, minLength: 3 }, true)}
-              {field('Area / Locality', 'line2', { autoComplete: 'address-line2' })}
-              {field('Landmark', 'landmark')}
-              {field('City *', 'city', { autoComplete: 'address-level2', required: true })}
-              {field('PIN Code *', 'pincode', { autoComplete: 'postal-code', inputMode: 'numeric', maxLength: 6, required: true })}
-            </div>
+              {/* GSTIN sits with the address it belongs to, inside the same step. */}
+              <div className="mt-5 border-t border-sb-line/40 pt-4">
+                <label className="flex cursor-pointer items-start justify-between gap-4">
+                  <span className="flex items-start gap-2.5">
+                    <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-sb-brand" />
+                    <span>
+                      <span className="block text-sm font-semibold text-sb-ink">Buying for a business? Add your GSTIN</span>
+                      <span className="block text-xs text-sb-muted">Optional. Prices already include GST; a GST tax invoice is not issued yet.</span>
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={gstDetails.enabled}
+                    onChange={(e) => setGstDetails({ ...gstDetails, enabled: e.target.checked })}
+                    className="peer sr-only"
+                  />
+                  <span
+                    aria-hidden
+                    className="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-sb-line/70 transition-colors duration-150 peer-checked:bg-sb-brand peer-focus-visible:ring-2 peer-focus-visible:ring-sb-brand/30 after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:duration-200 after:ease-[cubic-bezier(0.23,1,0.32,1)] peer-checked:after:translate-x-4"
+                  />
+                </label>
+
+                {gstDetails.enabled && (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <label className="text-xs font-semibold text-sb-muted">
+                      Company / legal name
+                      <input
+                        className={fieldClass}
+                        value={gstDetails.legalName}
+                        onChange={(e) => setGstDetails({ ...gstDetails, legalName: e.target.value })}
+                        placeholder="e.g. Apex Robotics Labs LLP"
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-sb-muted">
+                      <span className="flex items-center justify-between">
+                        GSTIN (15 characters)
+                        {gstDetails.verified && (
+                          <span className="flex items-center gap-1 font-bold text-sb-brand">
+                            <CheckCircle2 className="h-3 w-3" /> Valid format
+                          </span>
+                        )}
+                      </span>
+                      <input
+                        className={`${fieldClass} font-mono uppercase tracking-wide`}
+                        value={gstDetails.gstin}
+                        onChange={(e) => handleGstinChange(e.target.value)}
+                        placeholder="29AABCA9482Q1Z7"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </Panel>
+
+            <Panel step={3} title="Payment">
+              <div className="flex items-start gap-2.5 rounded-xl border border-sb-brand/20 bg-sb-brand-soft p-3.5 text-xs">
+                <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-sb-brand" />
+                <div>
+                  <p className="text-sm font-semibold text-sb-brand">Pay securely via Razorpay</p>
+                  <p className="mt-0.5 text-sb-muted">
+                    UPI, cards, net banking and wallets. Prices and stock are confirmed the moment you pay; card details never touch Spaceborn
+                    servers. Your order confirmation and payment receipt follow once payment clears.
+                  </p>
+                </div>
+              </div>
+
+              <button type="submit" disabled={isProcessing || catalogStatus !== 'ready' || resolving || !canOrder} className={`${primaryButton} mt-4`}>
+                {isProcessing ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {processingStep || 'Processing…'}
+                  </>
+                ) : currentUser ? (
+                  <>
+                    <Lock className="h-4 w-4" />
+                    {resolution?.pricing ? `Pay ${rupees(resolution.pricing.grandTotal)}` : 'Place order & pay'}
+                  </>
+                ) : (
+                  'Sign in to place order'
+                )}
+              </button>
+            </Panel>
           </div>
 
-          <div className="rounded-2xl border border-sb-brand/20 bg-sb-brand-soft p-4 text-xs text-sb-brand">
-            <div className="flex items-start gap-2.5">
-              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" />
-              <div>
-                <p className="font-semibold text-sb-brand">Pay securely via Razorpay</p>
-                <p className="mt-0.5 text-slate-600">
-                  UPI, cards, net banking and wallets. Prices and stock are confirmed the moment you pay; card details never touch
-                  Spaceborn servers.
+          <aside className="space-y-4 lg:sticky lg:top-24 lg:col-span-4">
+            <Panel title={`Order summary · ${units} ${units === 1 ? 'item' : 'items'}`}>
+              <ul className="max-h-56 space-y-2.5 overflow-y-auto">
+                {cart.map((item) => {
+                  const line = resolution?.lines.find((l) => l.productId === item.product.id);
+                  const price = line?.unitPrice ?? item.unitPrice;
+                  const splitOnly = elsewhere.has(item.product.id);
+                  const missing = unavailable.has(item.product.id) || splitOnly;
+                  return (
+                    <li key={item.product.id} className="text-sm">
+                      <div className="flex justify-between gap-3">
+                        <span className={`truncate ${missing ? 'text-[#e2434b] line-through' : 'text-sb-muted'}`}>
+                          {item.quantity}× {item.product.name}
+                        </span>
+                        <span className="shrink-0 font-semibold tabular-nums text-sb-ink">{rupees(price * item.quantity)}</span>
+                      </div>
+                      {missing && (
+                        <button type="button" onClick={() => removeFromCart(item.product.id)} className="mt-0.5 text-xs font-semibold text-[#e2434b] underline cursor-pointer">
+                          {splitOnly
+                            ? `Only ${line?.available ?? 0} in stock at the store covering the rest of this cart · remove or reduce`
+                            : (line?.available ?? 0) > 0
+                              ? `Only ${line?.available} available near you · remove or reduce`
+                              : 'Not available near you right now · remove'}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div className="mt-4 space-y-2.5 border-t border-sb-line/40 pt-3">
+                {resolution?.pricing ? (
+                  <>
+                    <SummaryRow label="Items" value={rupees(resolution.pricing.itemsTotal)} />
+                    <SummaryRow
+                      label={`Delivery${(resolution.deliveries ?? 1) > 1 ? ` · ${resolution.deliveries} dispatches` : ''}`}
+                      value={resolution.pricing.deliveryFee === 0 ? 'Free' : rupees(resolution.pricing.deliveryFee)}
+                      tone={resolution.pricing.deliveryFee === 0 ? 'good' : undefined}
+                    />
+                    <SummaryRow label="Platform fee" value={rupees(resolution.pricing.platformFee)} />
+                    <SummaryTotal label="To pay" value={rupees(resolution.pricing.grandTotal)} />
+                  </>
+                ) : (
+                  <SummaryTotal label="Items" value={rupees(subtotal)} />
+                )}
+                <p className="text-xs text-sb-muted">
+                  Prices include GST. Delivery is free above ₹499 per dispatch; when parts come from more than one shop, each is a separate
+                  delivery. The platform fee is charged once.
                 </p>
               </div>
-            </div>
-          </div>
+            </Panel>
 
-          <button
-            type="submit"
-            disabled={isProcessing || catalogStatus !== 'ready' || resolving || !canOrder}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-sb-brand px-4 py-3.5 font-bold text-white shadow-sm transition hover:bg-sb-brand-strong disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-          >
-            {isProcessing ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {processingStep || 'Processing...'}
-              </>
-            ) : currentUser ? (
-              'Place order & pay'
-            ) : (
-              'Sign in to place order'
-            )}
-          </button>
-        </form>
-
-        <aside className="h-fit w-full space-y-4 md:w-80">
-          <div className="rounded-2xl sm:rounded-3xl border border-sb-line/60 bg-sb-card p-4 sm:p-5 shadow-sm">
             {resolution?.dispatches && resolution.dispatches.length > 0 && canOrder && (
-              <div className="mb-4 space-y-2">
-                <h2 className="font-bold text-sb-ink">Delivered from</h2>
-                {resolution.dispatches.map((dispatch, i) => (
-                  <div key={`${dispatch.storeName}-${i}`} className="rounded-xl border border-sb-line/50 bg-white p-2.5 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="flex items-start gap-1 text-sb-ink">
-                        <Store className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#059669]" />
-                        <span>
-                          <span className="block font-bold">{dispatch.storeName}</span>
-                          <span className="block text-sb-muted">
-                            {[dispatch.addressLine, dispatch.city, dispatch.pincode].filter(Boolean).join(', ')}
+              <Panel title="Delivered from">
+                <div className="space-y-2">
+                  {resolution.dispatches.map((dispatch, i) => (
+                    <div key={`${dispatch.storeName}-${i}`} className="rounded-xl border border-sb-line/50 bg-white p-3 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="flex items-start gap-1.5 text-sb-ink">
+                          <Store className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sb-brand" />
+                          <span>
+                            <span className="block font-bold">{dispatch.storeName}</span>
+                            <span className="block text-sb-muted">{[dispatch.addressLine, dispatch.city, dispatch.pincode].filter(Boolean).join(', ')}</span>
                           </span>
                         </span>
-                      </span>
-                      <span className="shrink-0 text-sb-muted">
-                        {dispatch.distanceKm} km · ~{dispatch.etaMinutes} min
-                      </span>
+                        <span className="shrink-0 text-sb-muted">
+                          {dispatch.distanceKm} km · ~{dispatch.etaMinutes} min
+                        </span>
+                      </div>
+                      <ul className="mt-1 space-y-0.5 pl-5 text-sb-muted">
+                        {dispatch.items.map((it) => (
+                          <li key={it.productId} className="truncate">
+                            {it.quantity}× {cart.find((c) => c.product.id === it.productId)?.product.name ?? 'Item'}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                    <ul className="mt-1 space-y-0.5 pl-5 text-sb-muted">
-                      {dispatch.items.map((it) => (
-                        <li key={it.productId} className="truncate">
-                          {it.quantity}x {cart.find((c) => c.product.id === it.productId)?.product.name ?? 'Item'}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-                {resolution.dispatches.length > 1 && (
-                  <p className="text-[11px] text-sb-muted">
-                    The nearest shop did not have everything, so the rest comes from the next closest one.
-                  </p>
-                )}
-              </div>
-            )}
-            <h2 className="mb-3 font-bold text-sb-ink">Order Summary</h2>
-            <div className="mb-4 max-h-56 space-y-2.5 overflow-y-auto">
-              {cart.map((item) => {
-                const line = resolution?.lines.find((l) => l.productId === item.product.id);
-                const price = line?.unitPrice ?? item.unitPrice;
-                const splitOnly = elsewhere.has(item.product.id);
-                const missing = unavailable.has(item.product.id) || splitOnly;
-                return (
-                  <div key={item.product.id} className="text-sm">
-                    <div className="flex justify-between gap-3">
-                      <span className={`truncate ${missing ? 'text-[#e2434b] line-through' : 'text-sb-muted'}`}>
-                        {item.quantity}x {item.product.name}
-                      </span>
-                      <span className="font-semibold text-sb-ink">₹{(price * item.quantity).toLocaleString('en-IN')}</span>
-                    </div>
-                    {missing && (
-                      <button
-                        type="button"
-                        onClick={() => removeFromCart(item.product.id)}
-                        className="mt-0.5 text-xs font-semibold text-[#e2434b] underline cursor-pointer"
-                      >
-                        {splitOnly
-                          ? `Only ${line?.available ?? 0} in stock at the store covering the rest of this cart · remove or reduce`
-                          : (line?.available ?? 0) > 0
-                            ? `Only ${line?.available} available near you · remove or reduce`
-                            : 'Not available near you right now · remove'}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="space-y-1.5 border-t border-sb-line/40 pt-3 text-sm">
-              {resolution?.pricing ? (
-                <>
-                  <div className="flex justify-between text-sb-muted">
-                    <span>Items</span>
-                    <span>₹{resolution.pricing.itemsTotal.toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="flex justify-between text-sb-muted">
-                    <span>Delivery{(resolution.deliveries ?? 1) > 1 ? ` · ${resolution.deliveries} dispatches` : ''}</span>
-                    <span>{resolution.pricing.deliveryFee === 0 ? 'Free' : `₹${resolution.pricing.deliveryFee.toLocaleString('en-IN')}`}</span>
-                  </div>
-                  <div className="flex justify-between text-sb-muted">
-                    <span>Platform fee</span>
-                    <span>₹{resolution.pricing.platformFee.toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="flex justify-between border-t border-sb-line/40 pt-2 font-bold text-sb-ink">
-                    <span>To pay</span>
-                    <span>₹{resolution.pricing.grandTotal.toLocaleString('en-IN')}</span>
-                  </div>
-                </>
-              ) : (
-                <div className="flex justify-between font-bold text-sb-ink">
-                  <span>Items</span>
-                  <span>₹{subtotal.toLocaleString('en-IN')}</span>
+                  ))}
+                  {resolution.dispatches.length > 1 && (
+                    <p className="text-xs text-sb-muted">The nearest shop did not have everything, so the rest comes from the next closest one.</p>
+                  )}
                 </div>
-              )}
-              <p className="pt-1 text-xs text-sb-muted">
-                Delivery is free above ₹499 per dispatch. When your items are stocked at more than one place near you, each part is
-                sent separately and the fee above is the sum. The platform fee is charged once.
-                {resolution && (resolution.deliveries ?? 1) > 1 && (
-                  <span className="mt-1 block font-semibold text-sb-ink">This order will arrive as {resolution.deliveries} deliveries, filled from the stock nearest to you.</span>
-                )}
-              </p>
-            </div>
-          </div>
-        </aside>
+              </Panel>
+            )}
+          </aside>
+        </form>
       </div>
     </div>
   );

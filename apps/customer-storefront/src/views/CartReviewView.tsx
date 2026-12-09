@@ -1,377 +1,156 @@
 'use client';
 import React from 'react';
-import { CartItem, GstDetails } from '../types';
+import { CartItem } from '../types';
 import { estimateTotals, FREE_DELIVERY_THRESHOLD } from '../lib/pricing';
 import { CartDispatches } from '../components/CartDispatches';
-import { 
-  Trash2, 
-  ArrowRight, 
-  ShieldCheck, 
-  Lock, 
-  Tag, 
-  CheckCircle2, 
-  Building,
-  ShoppingBag
-} from 'lucide-react';
+import { CheckoutSteps, Panel, SummaryRow, SummaryTotal, press, primaryButton, rupees } from '../components/CheckoutShell';
+import { Trash2, ArrowRight, ShieldCheck, Tag, ShoppingBag, Minus, Plus } from 'lucide-react';
 
 interface CartReviewViewProps {
   cart: CartItem[];
-  gstDetails: GstDetails;
-  onUpdateGstDetails: (details: GstDetails) => void;
   onUpdateQuantity: (productId: string, qty: number) => void;
   onRemoveItem: (productId: string) => void;
   onProceedToCheckout: () => void;
   onContinueShopping: () => void;
-  couponCode: string;
-  onApplyCoupon: (code: string) => { success: boolean; message: string };
   discountPercent: number;
 }
 
 export const CartReviewView: React.FC<CartReviewViewProps> = ({
   cart,
-  gstDetails,
-  onUpdateGstDetails,
   onUpdateQuantity,
   onRemoveItem,
   onProceedToCheckout,
   onContinueShopping,
   discountPercent,
 }) => {
-  const totalGrossAmount = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-  const discountAmount = (totalGrossAmount * discountPercent) / 100;
-  const netAmount = totalGrossAmount - discountAmount;
-
-  const totals = estimateTotals(netAmount);
-  const grandTotal = totals.estimatedTotal;
-
-  const handleGstinChange = (val: string) => {
-    const formatted = val.toUpperCase().slice(0, 15);
-    const isValid = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(formatted);
-    onUpdateGstDetails({
-      ...gstDetails,
-      gstin: formatted,
-      verified: isValid,
-      stateCode: formatted.slice(0, 2)
-    });
-  };
+  const itemsTotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+  const units = cart.reduce((s, i) => s + i.quantity, 0);
+  const discountAmount = (itemsTotal * discountPercent) / 100;
+  const totals = estimateTotals(itemsTotal - discountAmount);
 
   if (cart.length === 0) {
     return (
       <div className="min-h-screen bg-sb-canvas py-12">
-        <div className="max-w-3xl mx-auto px-4 text-center">
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 shadow-xs space-y-4">
-            <div className="w-16 h-16 rounded-full bg-slate-100 mx-auto flex items-center justify-center text-slate-400">
-              <ShoppingBag className="w-8 h-8" />
+        <div className="mx-auto max-w-md px-4">
+          <Panel>
+            <div className="space-y-3 py-6 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-sb-brand-soft text-sb-brand">
+                <ShoppingBag className="h-7 w-7" />
+              </div>
+              <h1 className="text-lg font-bold text-sb-ink">Your cart is empty</h1>
+              <p className="text-sm text-sb-muted">Browse parts in stock at shops near you.</p>
+              <button onClick={onContinueShopping} className={`${primaryButton} mx-auto mt-2 w-auto px-6`}>
+                Browse products
+              </button>
             </div>
-            <h2 className="text-xl font-bold text-slate-800">Your Cart is Currently Empty</h2>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              You have no components in your cart. Browse parts in stock at shops near you.
-            </p>
-            <button
-              onClick={onContinueShopping}
-              className="mt-4 inline-flex items-center px-6 py-3 bg-sb-brand text-white text-xs font-bold rounded-xl hover:bg-sb-brand-strong transition cursor-pointer shadow-sm"
-            >
-              Browse Products Catalog
-            </button>
-          </div>
+          </Panel>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-sb-canvas text-sb-ink py-4 sm:py-8">
-      <div className="max-w-7xl mx-auto px-3 sm:px-4">
-        
-        {/* 3-Step Breadcrumb Stepper */}
-        <div className="mb-8">
-          <div className="flex items-center justify-center max-w-xl mx-auto">
-            
-            {/* Step 1 */}
-            <div className="flex items-center space-x-2 text-sb-brand">
-              <span className="w-7 h-7 rounded-full bg-sb-brand text-white flex items-center justify-center text-xs font-bold shadow-xs">
-                1
-              </span>
-              <span className="text-xs font-bold">Shopping Cart</span>
-            </div>
+    <div className="min-h-screen bg-sb-canvas py-4 text-sb-ink sm:py-8">
+      <div className="mx-auto max-w-6xl px-3 sm:px-4">
+        <CheckoutSteps current={1} />
 
-            <div className="flex-1 h-0.5 bg-sb-line/60 mx-3" />
-
-            {/* Step 2 */}
-            <div className="flex items-center space-x-2 text-sb-muted">
-              <span className="w-7 h-7 rounded-full bg-white border border-sb-line text-sb-muted flex items-center justify-center text-xs font-bold">
-                2
-              </span>
-              <span className="text-xs font-semibold">Shipping & GSTIN</span>
-            </div>
-
-            <div className="flex-1 h-0.5 bg-sb-line/60 mx-3" />
-
-            {/* Step 3 */}
-            <div className="flex items-center space-x-2 text-sb-muted">
-              <span className="w-7 h-7 rounded-full bg-white border border-sb-line text-sb-muted flex items-center justify-center text-xs font-bold">
-                3
-              </span>
-              <span className="text-xs font-semibold">Payment & Invoice</span>
-            </div>
-
-          </div>
-        </div>
-
-        {/* Layout Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          
-          {/* Left: Cart Items & GST Claim Card (8 cols) */}
-          <div className="lg:col-span-8 space-y-6">
-            
-            {/* Cart Table Container */}
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-              <div className="p-4 sm:p-5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                  Cart Items ({cart.reduce((s, i) => s + i.quantity, 0)} Units)
-                </h2>
-                <button
-                  onClick={onContinueShopping}
-                  className="text-xs font-bold text-[#0051d5] hover:underline cursor-pointer"
-                >
-                  + Add More Components
+        <div className="grid grid-cols-1 items-start gap-4 sm:gap-6 lg:grid-cols-12">
+          <div className="space-y-4 sm:space-y-6 lg:col-span-8">
+            <Panel
+              step={1}
+              title={`Your cart · ${units} ${units === 1 ? 'item' : 'items'}`}
+              flush
+              action={
+                <button onClick={onContinueShopping} className={`text-xs font-bold text-sb-brand hover:underline cursor-pointer ${press}`}>
+                  + Add more
                 </button>
+              }
+            >
+              <div className="border-b border-sb-line/40 px-4 py-3 sm:px-5">
+                <CartDispatches cart={cart} />
               </div>
-              {cart.length > 0 && (
-                <div className="border-b border-slate-200 bg-white px-4 py-3 sm:px-5">
-                  <CartDispatches cart={cart} />
-                </div>
-              )}
-
-              {/* Items List */}
-              <div className="divide-y divide-slate-100">
+              <ul className="divide-y divide-sb-line/40">
                 {cart.map((item) => {
-                  const itemTotal = item.unitPrice * item.quantity;
-                  const itemExGst = (itemTotal / 1.18).toFixed(2);
+                  const lineTotal = item.unitPrice * item.quantity;
                   return (
-                    <div key={item.product.id} className="p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                      
-                      {/* Left thumbnail & title */}
-                      <div className="flex items-center space-x-4 min-w-0 flex-1">
-                        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-slate-50 border border-slate-200 p-1.5 shrink-0 flex items-center justify-center overflow-hidden">
-                          <img
-                            src={item.product.image}
-                            alt={item.product.name}
-                            className="max-h-full max-w-full object-contain"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <span className="text-[10px] font-mono text-slate-400 block">
-                            SKU: {item.product.sku} | HSN: {item.product.hsn}
-                          </span>
-                          <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug line-clamp-2">
-                            {item.product.name}
-                          </h3>
-                          <span className="inline-block mt-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                            In Stock ({item.product.stock} pcs)
-                          </span>
+                    <li key={item.product.id} className="flex items-center gap-3 p-4 sm:gap-4 sm:p-5">
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-sb-line/50 bg-white p-1.5 sm:h-20 sm:w-20">
+                        <img src={item.product.image} alt={item.product.name} className="max-h-full max-w-full object-contain" />
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-sb-ink">{item.product.name}</h3>
+                        <p className="mt-0.5 text-xs text-sb-muted">
+                          {rupees(item.unitPrice)} each · {item.product.stock} in stock
+                        </p>
+                        <div className="mt-2 flex items-center gap-3">
+                          <div className="flex items-center overflow-hidden rounded-lg border border-sb-line/70 bg-white">
+                            <button
+                              onClick={() => onUpdateQuantity(item.product.id, item.quantity - 1)}
+                              aria-label={`One fewer ${item.product.name}`}
+                              className={`flex h-8 w-8 items-center justify-center text-sb-muted hover:bg-sb-brand-soft hover:text-sb-brand cursor-pointer ${press}`}
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </button>
+                            <span className="w-8 text-center text-sm font-bold tabular-nums">{item.quantity}</span>
+                            <button
+                              onClick={() => onUpdateQuantity(item.product.id, item.quantity + 1)}
+                              aria-label={`One more ${item.product.name}`}
+                              className={`flex h-8 w-8 items-center justify-center text-sb-muted hover:bg-sb-brand-soft hover:text-sb-brand cursor-pointer ${press}`}
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <button
+                            onClick={() => onRemoveItem(item.product.id)}
+                            className={`flex items-center gap-1 text-xs font-semibold text-sb-muted hover:text-[#e2434b] cursor-pointer ${press}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Remove
+                          </button>
                         </div>
                       </div>
 
-                      {/* Middle: Stepper & Unit Price */}
-                      <div className="flex sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto gap-3 shrink-0">
-                        <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden bg-slate-50">
-                          <button
-                            onClick={() => onUpdateQuantity(item.product.id, item.quantity - 1)}
-                            className="w-7 h-8 flex items-center justify-center text-xs font-bold text-slate-600 hover:bg-slate-200 cursor-pointer"
-                          >
-                            -
-                          </button>
-                          <span className="w-9 h-8 flex items-center justify-center text-xs font-bold bg-white border-x border-slate-200">
-                            {item.quantity}
-                          </span>
-                          <button
-                            onClick={() => onUpdateQuantity(item.product.id, item.quantity + 1)}
-                            className="w-7 h-8 flex items-center justify-center text-xs font-bold text-slate-600 hover:bg-slate-200 cursor-pointer"
-                          >
-                            +
-                          </button>
-                        </div>
-
-                        {/* Price Breakdown */}
-                        <div className="text-right">
-                          <span className="text-sm sm:text-base font-black text-slate-900">
-                            ₹{itemTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                          </span>
-                          <span className="text-[10px] text-slate-400 block font-mono">
-                            @ ₹{item.unitPrice}/pc (Excl. ₹{itemExGst})
-                          </span>
-                        </div>
-
-                        {/* Delete */}
-                        <button
-                          onClick={() => onRemoveItem(item.product.id)}
-                          className="text-slate-400 hover:text-rose-600 p-1 transition cursor-pointer"
-                          title="Remove item"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                    </div>
+                      <span className="shrink-0 self-start text-base font-bold tabular-nums text-sb-ink">{rupees(lineTotal)}</span>
+                    </li>
                   );
                 })}
+              </ul>
+            </Panel>
+
+            <Panel>
+              <div className="flex items-center gap-3 text-sm text-sb-muted">
+                <Tag className="h-4 w-4 shrink-0" />
+                Coupons are not available yet.
               </div>
-
-            </div>
-
-            {/* B2B Institutional GST Input Tax Credit Claim Card */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center space-x-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700 shrink-0">
-                    <Building className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs sm:text-sm font-bold text-slate-900">
-                      Buying for a business?
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      Listed prices already include GST. Spaceborn does not issue a GST tax invoice yet, so a GSTIN entered here is not printed on one.
-                    </p>
-                  </div>
-                </div>
-
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={gstDetails.enabled}
-                    onChange={(e) => onUpdateGstDetails({ ...gstDetails, enabled: e.target.checked })}
-                    className="sr-only peer"
-                  />
-                  <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sb-brand"></div>
-                </label>
-              </div>
-
-              {gstDetails.enabled && (
-                <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-1">Company / Legal Entity Name</label>
-                    <input
-                      type="text"
-                      value={gstDetails.legalName}
-                      onChange={(e) => onUpdateGstDetails({ ...gstDetails, legalName: e.target.value })}
-                      placeholder="e.g. Apex Robotics Labs LLP"
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none font-semibold text-slate-800 focus:border-sb-brand"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="font-bold text-slate-700">15-Digit GSTIN Number</label>
-                      {gstDetails.verified && (
-                        <span className="text-[10px] font-bold text-emerald-600 flex items-center space-x-1">
-                          <CheckCircle2 className="w-3 h-3" />
-                          <span>Valid Format</span>
-                        </span>
-                      )}
-                    </div>
-                    <input
-                      type="text"
-                      value={gstDetails.gstin}
-                      onChange={(e) => handleGstinChange(e.target.value)}
-                      placeholder="e.g. 29AABCA9482Q1Z7"
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none font-mono font-bold text-slate-800 uppercase focus:border-sb-brand"
-                    />
-                  </div>
-
-                  <p className="sm:col-span-2 text-[11px] text-slate-500">
-                    Tax is included at each product's own GST rate. This is not a tax invoice.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Coupons */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs flex items-center gap-3 text-xs text-slate-500">
-              <Tag className="w-5 h-5 text-slate-400 shrink-0" />
-              <span>Coupons are not available yet.</span>
-            </div>
-
+            </Panel>
           </div>
 
-          {/* Right: Sticky Order Summary (4 cols) */}
-          <div className="lg:col-span-4 lg:sticky lg:top-24 space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
-              <h3 className="text-base font-bold text-slate-900 pb-3 border-b border-slate-100">
-                Order Taxable Summary
-              </h3>
-
-              <div className="space-y-2.5 text-xs text-slate-600">
-                <div className="flex justify-between">
-                  <span>Gross Product Total:</span>
-                  <span className="font-mono font-semibold text-slate-900">
-                    ₹{totalGrossAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
-
-                {discountAmount > 0 && (
-                  <div className="flex justify-between text-emerald-600 font-semibold">
-                    <span>Maker Coupon Discount ({discountPercent}%):</span>
-                    <span className="font-mono">-₹{discountAmount.toFixed(2)}</span>
-                  </div>
-                )}
-
-                <div className="flex justify-between items-center">
-                  <span>Delivery:</span>
-                  <span className={`font-mono font-bold ${totals.freeDelivery ? 'text-emerald-600' : 'text-slate-900'}`}>
-                    {totals.freeDelivery ? `FREE (Orders ≥ ₹${FREE_DELIVERY_THRESHOLD})` : `from ₹${totals.deliveryFrom}`}
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center">
-                  <span>Platform fee:</span>
-                  <span className="font-mono font-semibold text-slate-900">₹{totals.platformFee}</span>
-                </div>
-
-                <div className="pt-3 border-t border-slate-200 flex justify-between items-baseline">
-                  <span className="text-sm font-bold text-slate-900">Estimated total:</span>
-                  <div className="text-right">
-                    <span className="text-xl font-black text-[#192737] font-mono">
-                      ₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                    </span>
-                    <span className="text-[10px] text-slate-400 block">
-                      Prices include GST. The exact amount, including delivery for each dispatch, is shown at checkout.
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Checkout CTA */}
-              <button
-                onClick={onProceedToCheckout}
-                className="w-full bg-sb-brand hover:bg-sb-brand-strong text-white py-3.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center space-x-2 transition-all shadow-md cursor-pointer"
-              >
-                <Lock className="w-4 h-4" />
-                <span>Proceed to Checkout</span>
-                <ArrowRight className="w-4 h-4 ml-1" />
-              </button>
-
-              {/* Trust Badges */}
-              <div className="pt-2 text-center space-y-2 border-t border-slate-100">
-                <div className="flex items-center justify-center space-x-3 text-[11px] text-slate-500">
-                  <span className="flex items-center space-x-1">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                    <span>Secured by Razorpay</span>
-                  </span>
-                  <span>•</span>
-                  <span>PCI-DSS Level 1</span>
-                </div>
-                <p className="text-[10px] text-slate-400">
-                  Your order confirmation and payment receipt follow once payment clears.
+          <aside className="space-y-4 lg:sticky lg:top-24 lg:col-span-4">
+            <Panel title="Order summary">
+              <div className="space-y-2.5">
+                <SummaryRow label="Items" value={rupees(itemsTotal)} />
+                {discountAmount > 0 && <SummaryRow label={`Coupon (${discountPercent}%)`} value={`−${rupees(discountAmount)}`} tone="good" />}
+                <SummaryRow
+                  label="Delivery"
+                  value={totals.freeDelivery ? 'Free' : `from ${rupees(totals.deliveryFrom)}`}
+                  tone={totals.freeDelivery ? 'good' : undefined}
+                />
+                <SummaryRow label="Platform fee" value={rupees(totals.platformFee)} />
+                <SummaryTotal label="Estimated total" value={rupees(totals.estimatedTotal)} />
+                <p className="text-xs text-sb-muted">
+                  Prices include GST. Delivery is free above ₹{FREE_DELIVERY_THRESHOLD} per shop; the exact total is confirmed in the next step.
                 </p>
               </div>
 
-            </div>
-          </div>
-
+              <button onClick={onProceedToCheckout} className={`${primaryButton} mt-4`}>
+                Continue to shipping <ArrowRight className="h-4 w-4" />
+              </button>
+              <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-sb-muted">
+                <ShieldCheck className="h-4 w-4 text-sb-brand" /> Secure payment via Razorpay
+              </p>
+            </Panel>
+          </aside>
         </div>
-
       </div>
     </div>
   );
