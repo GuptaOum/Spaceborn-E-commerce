@@ -66,7 +66,7 @@ variable "admin_allowed_cidrs" {
 
 variable "db_instance_class" {
   type    = string
-  default = "db.t4g.micro"
+  default = "db.t4g.medium"
 }
 
 variable "db_engine_version" {

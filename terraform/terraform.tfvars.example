@@ -20,5 +20,5 @@ image_tag = "latest" # CI sets this to the git SHA
 
 single_nat_gateway = false # one NAT per AZ so an AZ outage keeps outbound traffic working
 
-db_instance_class = "db.t4g.micro"
+db_instance_class = "db.t4g.medium"
 db_multi_az       = true
