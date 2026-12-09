@@ -4,7 +4,8 @@ import { config } from './config.js';
 import { sendCeleryTask } from './streams/celery.js';
 import { closeKafka, kafkaEnabled } from './streams/kafka.js';
 import { relayOutbox } from './streams/relay.js';
-import { pool, withTransaction } from './db/pool.js';
+import { pool } from './db/pool.js';
+import { drainOutbox, type OutboxRow } from './outbox.js';
 import { logger } from './logger.js';
 import { expireQuotes, removeOrphanFiles } from './fabrication/service.js';
 import { notifyHandoverOtp, notifyJobStatus, notifyJobSubmitted, notifyOrderPlaced, notifyOrderStatus } from './notifications.js';
@@ -14,15 +15,7 @@ import { refundPayment } from './payments/razorpay.js';
 import { recordRefund, refundOwed, settleRefundStatus, type RefundRequest } from './payments/refunds.js';
 
 const POLL_MS = 3_000;
-const MAX_ATTEMPTS = 8;
 const CAD_TASK = 'spaceborn.analyze_cad_file';
-
-interface OutboxRow {
-  id: number;
-  topic: string;
-  payload: Record<string, unknown>;
-  attempts: number;
-}
 
 async function handle(row: OutboxRow) {
   switch (row.topic) {
@@ -77,36 +70,10 @@ async function handle(row: OutboxRow) {
   }
 }
 
-async function drainOutbox(batchSize = 20): Promise<number> {
-  return withTransaction(async (c) => {
-    const { rows } = await c.query<OutboxRow>(
-      `select id, topic, payload, attempts from outbox
-        where processed_at is null and failed_at is null and next_attempt_at <= now()
-        order by id
-        limit $1
-        for update skip locked`,
-      [batchSize],
-    );
-    for (const row of rows) {
-      try {
-        await handle(row);
-        await c.query('update outbox set processed_at = now() where id = $1', [row.id]);
-      } catch (err) {
-        const attempts = row.attempts + 1;
-        const giveUp = attempts >= MAX_ATTEMPTS;
-        logger.error({ err, id: row.id, topic: row.topic, attempts }, giveUp ? 'outbox event failed permanently' : 'outbox event failed');
-        await c.query(
-          `update outbox set attempts = $2, last_error = $3,
-                  next_attempt_at = now() + make_interval(secs => (power(2::float8, $2::float8) * 5)::int),
-                  failed_at = case when $4 then now() else null end
-            where id = $1`,
-          [row.id, attempts, String((err as Error).message ?? err).slice(0, 1000), giveUp],
-        );
-      }
-    }
-    return rows.length;
-  });
-}
+const drain = () =>
+  drainOutbox(pool, handle, (row, err, giveUp) =>
+    logger.error({ err, id: row.id, topic: row.topic, attempts: row.attempts + 1 }, giveUp ? 'outbox event failed permanently' : 'outbox event failed'),
+  );
 
 let running = true;
 const ORPHAN_SWEEP_MS = 60 * 60_000;
@@ -154,7 +121,7 @@ async function loop() {
         const embedded = await backfillProductEmbeddings();
         if (embedded) logger.info({ embedded }, 'embedded catalog products for search');
       }
-      const processed = await drainOutbox();
+      const processed = await drain();
       const streamed = await relay();
       if (processed === 0 && streamed === 0 && expired === 0 && expiredQuotes === 0) await new Promise((r) => setTimeout(r, POLL_MS));
     } catch (err) {

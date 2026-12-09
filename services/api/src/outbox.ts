@@ -13,3 +13,67 @@ export type OutboxTopic =
 export async function enqueue(db: Db, topic: OutboxTopic, payload: Record<string, unknown>) {
   await db.query('insert into outbox (topic, payload) values ($1, $2)', [topic, JSON.stringify(payload)]);
 }
+
+export interface OutboxRow {
+  id: number;
+  topic: string;
+  payload: Record<string, unknown>;
+  attempts: number;
+}
+
+export const MAX_ATTEMPTS = 8;
+/** How long a claimed event stays out of reach of other workers while its handler runs. */
+export const LEASE_SECONDS = 300;
+
+/**
+ * Take the oldest due event and lease it in one statement. The lease (pushing next_attempt_at
+ * forward) is committed straight away, so the handler runs with no transaction or row lock held,
+ * and a second worker skips the event until the lease runs out.
+ */
+async function claim(db: Db): Promise<OutboxRow | null> {
+  const { rows } = await db.query<OutboxRow>(
+    `update outbox set next_attempt_at = now() + make_interval(secs => $1::int)
+      where id = (select id from outbox
+                   where processed_at is null and failed_at is null and next_attempt_at <= now()
+                   order by id
+                   limit 1
+                   for update skip locked)
+      returning id, topic, payload, attempts`,
+    [LEASE_SECONDS],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Run due events one at a time. Each event is claimed, handled and then marked on its own, so a
+ * crash or a failed write repeats at most the one event that was running (once its lease ends),
+ * never a whole batch. Handlers must still tolerate a repeat: delivery is at least once.
+ */
+export async function drainOutbox(
+  db: Db,
+  handle: (row: OutboxRow) => Promise<void>,
+  onError: (row: OutboxRow, err: unknown, giveUp: boolean) => void = () => {},
+  batchSize = 20,
+): Promise<number> {
+  let handled = 0;
+  for (; handled < batchSize; handled++) {
+    const row = await claim(db);
+    if (!row) break;
+    try {
+      await handle(row);
+      await db.query('update outbox set processed_at = now() where id = $1', [row.id]);
+    } catch (err) {
+      const attempts = row.attempts + 1;
+      const giveUp = attempts >= MAX_ATTEMPTS;
+      onError(row, err, giveUp);
+      await db.query(
+        `update outbox set attempts = $2::int, last_error = $3,
+                next_attempt_at = now() + make_interval(secs => (power(2::float8, $2::int) * 5)::int),
+                failed_at = case when $4 then now() else null end
+          where id = $1`,
+        [row.id, attempts, String((err as Error)?.message ?? err).slice(0, 1000), giveUp],
+      );
+    }
+  }
+  return handled;
+}

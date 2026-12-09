@@ -37,6 +37,8 @@ jobs:
 
       - name: API unit tests (no database)
         run: npm test -w @spaceborn/api -- test/domain.test.ts
+      - name: Outbox worker tests (embedded Postgres)
+        run: npm test -w @spaceborn/api -- test/outbox.integration.test.ts
 
       - name: Build shared package, API and the three Next.js apps
         run: npm run render:build:unified
