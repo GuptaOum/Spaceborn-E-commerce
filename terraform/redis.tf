@@ -1,6 +1,7 @@
-# Catalog cache. Postgres remains the source of truth; the API serves queries directly when
-# this is unreachable. One node in the private app subnets is enough: a cache miss is just a query,
-# so a replica would add cost without protecting an order.
+# Redis: catalog cache, rate limits and the Celery broker for CAD jobs. Postgres remains the source of
+# truth for orders. By default one node keeps the bill small (a cache miss is just a query). Set
+# redis_multi_az = true for a replica in a second AZ with automatic failover, which also keeps queued
+# CAD jobs available when a node or its AZ fails.
 
 resource "aws_security_group" "redis" {
   name        = "${local.name}-redis"
@@ -29,16 +30,19 @@ resource "aws_elasticache_subnet_group" "redis" {
   subnet_ids = aws_subnet.app[*].id
 }
 
-resource "aws_elasticache_cluster" "redis" {
-  cluster_id           = "${local.name}-redis"
-  engine               = "redis"
-  engine_version       = "7.1"
-  node_type            = "cache.t4g.micro"
-  num_cache_nodes      = 1
-  parameter_group_name = "default.redis7"
-  port                 = 6379
-  subnet_group_name    = aws_elasticache_subnet_group.redis.name
-  security_group_ids   = [aws_security_group.redis.id]
+resource "aws_elasticache_replication_group" "redis" {
+  replication_group_id       = "${local.name}-redis"
+  description                = "Spaceborn cache, rate limits and Celery broker"
+  engine                     = "redis"
+  engine_version             = "7.1"
+  node_type                  = "cache.t4g.micro"
+  num_cache_clusters         = var.redis_multi_az ? 2 : 1
+  automatic_failover_enabled = var.redis_multi_az
+  multi_az_enabled           = var.redis_multi_az
+  parameter_group_name       = "default.redis7"
+  port                       = 6379
+  subnet_group_name          = aws_elasticache_subnet_group.redis.name
+  security_group_ids         = [aws_security_group.redis.id]
 
   tags = { Name = "${local.name}-redis" }
 }

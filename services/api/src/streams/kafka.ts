@@ -7,6 +7,8 @@ export const TOPICS = {
   domain: `${config.KAFKA_TOPIC_PREFIX}.domain-events`,
   /** Copilot usage: tool calls, zero-result searches, token counts, latency. */
   ai: `${config.KAFKA_TOPIC_PREFIX}.ai-events`,
+  /** Messages a consumer could not process after its retries, parked here for inspection and replay. */
+  deadLetter: `${config.KAFKA_TOPIC_PREFIX}.dead-letter`,
 } as const;
 
 export interface StreamMessage {

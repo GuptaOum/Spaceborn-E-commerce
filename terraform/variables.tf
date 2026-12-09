@@ -163,3 +163,26 @@ variable "log_retention_days" {
   type    = number
   default = 30
 }
+
+variable "redis_multi_az" {
+  type        = bool
+  default     = false
+  description = "Add a Redis replica in a second AZ with automatic failover (about double the cache cost)."
+}
+
+variable "kafka_persistent_storage" {
+  type        = bool
+  default     = false
+  description = "Keep Kafka data on an EBS volume so topics survive task replacement. Off by default; see streams_ai.tf."
+}
+
+variable "kafka_volume_gb" {
+  type    = number
+  default = 20
+}
+
+variable "alert_email" {
+  type        = string
+  default     = ""
+  description = "Email address subscribed to operational alarms. Leave empty to create the topic without a subscriber."
+}

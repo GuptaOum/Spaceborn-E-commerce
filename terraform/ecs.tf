@@ -88,7 +88,7 @@ resource "aws_iam_role_policy" "backend_s3_access" {
 
 data "aws_iam_policy_document" "backend_bedrock" {
   statement {
-    actions   = ["bedrock:InvokeModel"]
+    actions = ["bedrock:InvokeModel"]
     resources = [
       "arn:aws:bedrock:${var.aws_region}::foundation-model/amazon.titan-embed-text-v2:0",
       "arn:aws:bedrock:${var.aws_region}::foundation-model/amazon.titan-embed-image-v1",
@@ -153,7 +153,7 @@ locals {
     { name = "MAIL_CONFIGURATION_SET", value = aws_sesv2_configuration_set.main.configuration_set_name },
     { name = "PUBLIC_ORIGIN", value = local.public_origin },
     { name = "VENDOR_ORIGIN", value = local.vendor_origin },
-    { name = "REDIS_URL", value = "redis://${aws_elasticache_cluster.redis.cache_nodes[0].address}:6379" },
+    { name = "REDIS_URL", value = "redis://${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379" },
   ], local.streams_backend_environment)
 
   backend_secrets = concat([
@@ -258,8 +258,20 @@ resource "aws_ecs_task_definition" "service" {
     cpu_architecture        = "X86_64"
   }
 
+  # The volume is attached when the service launches the task (see volume_configuration below).
+  dynamic "volume" {
+    for_each = each.key == "kafka" && var.kafka_persistent_storage ? [1] : []
+    content {
+      name                = "kafka-data"
+      configure_at_launch = true
+    }
+  }
+
   container_definitions = jsonencode([{
-    name         = each.key
+    name = each.key
+    # An attached EBS volume is owned by root, so the broker runs as root only when persistence is on.
+    user         = each.key == "kafka" && var.kafka_persistent_storage ? "0" : null
+    mountPoints  = each.key == "kafka" && var.kafka_persistent_storage ? [{ sourceVolume = "kafka-data", containerPath = "/var/lib/kafka/data", readOnly = false }] : []
     image        = each.value.image
     essential    = true
     command      = each.value.command
@@ -317,6 +329,20 @@ resource "aws_ecs_service" "service" {
   deployment_circuit_breaker {
     enable   = true
     rollback = true
+  }
+
+  dynamic "volume_configuration" {
+    for_each = each.key == "kafka" && var.kafka_persistent_storage ? [1] : []
+    content {
+      name = "kafka-data"
+      managed_ebs_volume {
+        role_arn         = aws_iam_role.ecs_volumes[0].arn
+        size_in_gb       = var.kafka_volume_gb
+        volume_type      = "gp3"
+        encrypted        = true
+        file_system_type = "ext4"
+      }
+    }
   }
 
   lifecycle {

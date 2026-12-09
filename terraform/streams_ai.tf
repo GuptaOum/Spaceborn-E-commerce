@@ -266,7 +266,7 @@ locals {
 
   cad_worker_environment = [
     { name = "AWS_REGION", value = var.aws_region },
-    { name = "REDIS_URL", value = "redis://${aws_elasticache_cluster.redis.cache_nodes[0].address}:6379" },
+    { name = "REDIS_URL", value = "redis://${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379" },
     { name = "CELERY_CAD_QUEUE", value = "cad" },
     { name = "UPLOADS_BUCKET", value = aws_s3_bucket.uploads.bucket },
     { name = "DB_HOST", value = aws_db_instance.main.address },
@@ -302,6 +302,7 @@ locals {
     { name = "KAFKA_NUM_PARTITIONS", value = "3" },
     { name = "KAFKA_LOG_RETENTION_HOURS", value = "168" },
     { name = "KAFKA_AUTO_CREATE_TOPICS_ENABLE", value = "true" },
+    { name = "KAFKA_LOG_DIRS", value = var.kafka_persistent_storage ? "/var/lib/kafka/data" : "/tmp/kafka-logs" },
     { name = "KAFKA_HEAP_OPTS", value = "-Xms512m -Xmx768m" },
   ]
 
@@ -319,4 +320,88 @@ locals {
   streams_backend_secrets = [
     { name = "COPILOT_TOKEN", valueFrom = aws_secretsmanager_secret.copilot_token.arn },
   ]
+}
+
+# ---------------------------------------------------------------------------------------------
+# Kafka persistence (opt in with kafka_persistent_storage). ECS creates and attaches an encrypted gp3
+# volume to the broker task, so topics and consumer offsets survive a task replacement. It is still a
+# single broker: for replication across AZs, move to Amazon MSK or a three-broker KRaft quorum.
+
+resource "aws_iam_role" "ecs_volumes" {
+  count = var.kafka_persistent_storage ? 1 : 0
+  name  = "${local.name}-ecs-volumes"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "ecs.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_volumes" {
+  count      = var.kafka_persistent_storage ? 1 : 0
+  role       = aws_iam_role.ecs_volumes[0].name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRolePolicyForVolumes"
+}
+
+# ---------------------------------------------------------------------------------------------
+# Alarms. The consumer logs "message moved to dead-letter topic" whenever an event is parked, so a
+# metric filter turns that into a count and an alarm tells a human that events need attention.
+
+resource "aws_sns_topic" "alerts" {
+  name = "${local.name}-alerts"
+}
+
+resource "aws_sns_topic_subscription" "alerts_email" {
+  count     = var.alert_email == "" ? 0 : 1
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}
+
+resource "aws_cloudwatch_log_metric_filter" "dead_letter" {
+  name           = "${local.name}-dead-letter"
+  log_group_name = aws_cloudwatch_log_group.service["consumer"].name
+  pattern        = "\"moved to dead-letter topic\""
+
+  metric_transformation {
+    name      = "DeadLetterMessages"
+    namespace = "Spaceborn"
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "dead_letter" {
+  alarm_name          = "${local.name}-dead-letter-messages"
+  alarm_description   = "The analytics consumer parked at least one event on the dead-letter topic."
+  namespace           = "Spaceborn"
+  metric_name         = "DeadLetterMessages"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
+# The consumer service must keep running, or analytics silently stop and the broker backlog grows.
+resource "aws_cloudwatch_metric_alarm" "consumer_down" {
+  alarm_name          = "${local.name}-consumer-not-running"
+  alarm_description   = "No consumer task is running."
+  namespace           = "ECS/ContainerInsights"
+  metric_name         = "RunningTaskCount"
+  statistic           = "Minimum"
+  period              = 60
+  evaluation_periods  = 5
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  dimensions = {
+    ClusterName = aws_ecs_cluster.main.name
+    ServiceName = aws_ecs_service.service["consumer"].name
+  }
+  alarm_actions = [aws_sns_topic.alerts.arn]
 }

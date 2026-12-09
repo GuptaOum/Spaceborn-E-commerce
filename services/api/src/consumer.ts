@@ -2,12 +2,16 @@ import { config } from './config.js';
 import { pool, withTransaction } from './db/pool.js';
 import { logger } from './logger.js';
 import { applyRecord, pruneInbox } from './streams/analytics.js';
-import { ensureTopics, kafkaClient, TOPICS } from './streams/kafka.js';
+import { ensureTopics, kafkaClient, publish, TOPICS } from './streams/kafka.js';
+import { deadLetterMessage, parseStreamValue, withRetry } from './streams/resilience.js';
 
 // Materialises the Kafka streams into small Postgres tables for the admin insights page. A separate
 // consumer group can be added later and replay both topics from the beginning without touching this one.
 const GROUP = 'spaceborn-analytics';
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
+// A database blip is retried; a message that still fails is parked on the dead-letter topic so one bad
+// event never stalls its partition and nothing is silently lost.
+const RETRY = { attempts: 4, baseMs: 250, maxMs: 4000 };
 
 if (!config.KAFKA_BROKERS) {
   logger.error('KAFKA_BROKERS is not set; the analytics consumer has nothing to read');
@@ -32,16 +36,19 @@ async function main() {
   await consumer.subscribe({ topics: [TOPICS.ai, TOPICS.domain], fromBeginning: true });
   await consumer.run({
     eachMessage: async ({ topic, partition, message }) => {
-      let value: Record<string, unknown>;
+      const raw = message.value?.toString() ?? '';
       try {
-        value = JSON.parse(message.value?.toString() ?? 'null');
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('not an object');
+        const value = parseStreamValue(raw);
+        await withRetry(
+          () => withTransaction((c) => applyRecord(c, GROUP, { topic, partition, offset: message.offset, value }, TOPICS)),
+          RETRY,
+        );
       } catch (err) {
-        // A poison message is logged and skipped; blocking the partition on it would stall every later event.
-        logger.warn({ err, topic, partition, offset: message.offset }, 'unreadable stream message skipped');
-        return;
+        const source = { topic, partition, offset: message.offset, key: message.key?.toString() ?? null };
+        // If parking fails this throws, the offset is not committed and kafkajs redelivers the message.
+        await publish(TOPICS.deadLetter, [deadLetterMessage(source, raw, err, GROUP)]);
+        logger.error({ err, topic, partition, offset: message.offset }, 'message moved to dead-letter topic');
       }
-      await withTransaction((c) => applyRecord(c, GROUP, { topic, partition, offset: message.offset, value }, TOPICS));
     },
   });
   logger.info({ topics: [TOPICS.ai, TOPICS.domain], group: GROUP }, 'analytics consumer running');
