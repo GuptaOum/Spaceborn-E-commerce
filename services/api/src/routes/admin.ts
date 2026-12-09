@@ -8,6 +8,7 @@ import {
 import { addMember, audit, listAudit, listMembers, listRegions, memberEmail, regionList, removeMember, updateMember } from '../admin/team.js';
 import { approveSubmission, findSimilar, getAdminSubmission, listAdminSubmissions, pipeImage, rejectSubmission, submissionImage } from '../catalog/submissions.js';
 import type pg from 'pg';
+import * as adminCatalog from '../admin/catalog.js';
 import * as adminStores from '../admin/stores.js';
 import { db, ormFor } from '../db/orm.js';
 import { pool, withTransaction, type Db } from '../db/pool.js';
@@ -429,63 +430,33 @@ const productBody = z.object({
 
 adminRouter.post('/products', requireGlobalAdmin, async (req, res) => {
   const b = parse(productBody, req.body);
-  const { rows } = await pool.query(
-    `insert into products (sku, name, category_id, brand, description, image_url, mrp, gst_rate, hsn, specs, is_active, badges)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-     on conflict (sku) do nothing
-     returning ${PRODUCT_COLUMNS}`,
-    [b.sku, b.name, b.categoryId, b.brand ?? null, b.description, b.imageUrl ?? null, b.mrp, b.gstRate, b.hsn ?? null,
-      JSON.stringify(b.specs), b.isActive, b.badges],
-  );
-  if (!rows[0]) throw conflict(`SKU ${b.sku} already exists`);
+  const product = await adminCatalog.createProduct(b);
+  if (!product) throw conflict(`SKU ${b.sku} already exists`);
   await bumpCatalog();
-  await audit(req, 'product.create', { type: 'product', id: rows[0].id }, { sku: b.sku, name: b.name });
-  res.status(201).json({ product: rows[0] });
+  await audit(req, 'product.create', { type: 'product', id: product.id }, { sku: b.sku, name: b.name });
+  res.status(201).json({ product });
 });
 
 adminRouter.patch('/products/:id', requireGlobalAdmin, async (req, res) => {
   const b = parse(productBody.partial().omit({ sku: true }), req.body);
   const targetId = parse(uuid, req.params.id);
-
-  const { rows } = await pool.query(
-    `update products set
-       name = coalesce($2, name), category_id = coalesce($3, category_id), brand = coalesce($4, brand),
-       description = coalesce($5, description), image_url = coalesce($6, image_url), mrp = coalesce($7, mrp),
-       gst_rate = coalesce($8, gst_rate), hsn = coalesce($9, hsn),
-       specs = coalesce(specs, '{}'::jsonb) || coalesce($10::jsonb, '{}'::jsonb),
-       is_active = coalesce($11, is_active),
-       badges = coalesce($12::text[], badges),
-       -- New text means a stale search vector; the worker re-embeds it within a minute.
-       text_embedding = case when $2::text is not null or $5::text is not null then null else text_embedding end
-     where id = $1
-     returning ${PRODUCT_COLUMNS}`,
-    [targetId, b.name ?? null, b.categoryId ?? null, b.brand ?? null, b.description ?? null,
-      b.imageUrl ?? null, b.mrp ?? null, b.gstRate ?? null, b.hsn ?? null, b.specs ? JSON.stringify(b.specs) : null,
-      b.isActive ?? null, b.badges ?? null],
-  );
-  if (!rows[0]) throw notFound('Product not found');
+  const product = await adminCatalog.updateProduct(targetId, b);
+  if (!product) throw notFound('Product not found');
   await bumpCatalog();
-  await audit(req, 'product.update', { type: 'product', id: rows[0].id }, { changed: Object.keys(b) });
+  await audit(req, 'product.update', { type: 'product', id: product.id }, { changed: Object.keys(b) });
   // A lower MRP leaves existing shop prices alone; the admin follows up with each shop above it.
-  const above = await pool.query<{ n: number }>(
-    `select count(*)::int as n from inventory where product_id = $1 and is_listed and price > $2`,
-    [targetId, rows[0].mrp],
-  );
-  res.json({ product: rows[0], offersAboveMrp: above.rows[0]?.n ?? 0 });
+  res.json({ product, offersAboveMrp: await adminCatalog.listedAbove(targetId, product.mrp) });
 });
 
 // Replace the trust badges on a product. Sending [] clears them.
 adminRouter.put('/products/:id/badges', requireGlobalAdmin, async (req, res) => {
   const targetId = parse(uuid, req.params.id);
   const { badges } = parse(z.object({ badges: productBadges }), req.body);
-  const { rows } = await pool.query(
-    `update products set badges = $2::text[] where id = $1 returning ${PRODUCT_COLUMNS}`,
-    [targetId, badges],
-  );
-  if (!rows[0]) throw notFound('Product not found');
+  const product = await adminCatalog.setBadges(targetId, badges);
+  if (!product) throw notFound('Product not found');
   await bumpCatalog();
   await audit(req, 'product.badges', { type: 'product', id: targetId }, { badges });
-  res.json({ product: rows[0] });
+  res.json({ product });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -676,15 +647,7 @@ adminRouter.get('/services', async (req, res) => {
     pagination.extend({ status: z.enum(['pending', 'approved', 'rejected', 'suspended']).optional() }),
     req.query,
   );
-  const { rows } = await pool.query(
-    `select ${LISTING_COLUMNS}, s.name as "storeName", s.city, s.status as "storeStatus", u.email as "ownerEmail"
-       from service_listings l join stores s on s.id = l.store_id join users u on u.id = s.owner_id
-      where ($1::listing_status is null or l.status = $1) and ${CITY('$4')}
-      order by l.updated_at desc
-      limit $2 offset $3`,
-    [q.status ?? null, q.limit, q.offset, scopeCities(adminScope(req))],
-  );
-  res.json({ services: rows });
+  res.json({ services: await adminCatalog.listServices(q.status ?? null, scopeCities(adminScope(req)), q.limit, q.offset) });
 });
 
 type ListingDecision = 'approved' | 'rejected' | 'suspended';
@@ -696,22 +659,12 @@ async function decideListing(listingId: string, decision: ListingDecision, note:
     suspended: ['approved'],
   };
   return withTransaction(async (c) => {
-    const { rows } = await c.query(
-      `select l.id, l.status, l.kind, s.status as store_status, s.city
-         from service_listings l join stores s on s.id = l.store_id
-        where l.id = $1 and ${CITY('$2')} for update of l`,
-      [listingId, cities],
-    );
-    const listing = rows[0];
+    const listing = await adminCatalog.lockListing(c, listingId, cities);
     if (!listing) throw notFound('Service not found');
     if (!allowedFrom[decision].includes(listing.status)) throw conflict(`A ${listing.status} service cannot be ${decision}`);
-    if (decision === 'approved' && listing.store_status !== 'approved') throw conflict('Approve the store before its services');
-    await c.query('update service_listings set status = $2::listing_status, review_note = $3 where id = $1', [
-      listingId,
-      decision,
-      note,
-    ]);
-    return { id: listingId, status: decision, city: listing.city as string, kind: listing.kind as string };
+    if (decision === 'approved' && listing.storeStatus !== 'approved') throw conflict('Approve the store before its services');
+    await adminCatalog.setListingStatus(c, listingId, decision, note);
+    return { id: listingId, status: decision, city: listing.city, kind: listing.kind };
   });
 }
 

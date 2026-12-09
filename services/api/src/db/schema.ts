@@ -71,11 +71,18 @@ export const products = pgTable('products', {
   name: text('name').notNull(),
   categoryId: text('category_id').notNull(),
   brand: text('brand'),
-  badges: text('badges').array().notNull(),
+  description: text('description').notNull().default(''),
+  mpn: text('mpn'),
+  badges: text('badges').array().notNull().default([]),
   imageUrl: text('image_url'),
   mrp: numeric('mrp', { precision: 10, scale: 2, mode: 'number' }).notNull(),
+  gstRate: numeric('gst_rate', { precision: 4, scale: 2, mode: 'number' }).notNull().default(18),
+  hsn: text('hsn'),
+  specs: jsonb('specs').$type<Record<string, string>>().notNull().default({}),
   imageKey: text('image_key'),
+  textEmbedding: text('text_embedding'),
   isActive: boolean('is_active').notNull().default(true),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
 
 export const inventory = pgTable(
