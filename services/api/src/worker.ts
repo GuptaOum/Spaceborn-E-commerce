@@ -77,10 +77,10 @@ const drain = () =>
 
 let running = true;
 const ORPHAN_SWEEP_MS = 60 * 60_000;
-let lastOrphanSweep = 0;
+
 // New or edited catalog products get their search vector within about a minute.
 const EMBED_SWEEP_MS = 60_000;
-let lastEmbedSweep = 0;
+
 
 // Kafka being down must not hold up refunds and emails, so the relay backs off on its own clock.
 const RELAY_BACKOFF_MS = 30_000;
@@ -97,12 +97,36 @@ async function relay(): Promise<number> {
   }
 }
 
+/**
+ * Runs a slow sweep on its own clock, never two at once. Embedding calls can stall on Bedrock
+ * throttling, so they must not sit in the loop that sends refunds, emails and order events.
+ */
+function every(name: string, ms: number, task: () => Promise<number>) {
+  let busy = false;
+  const tick = async () => {
+    if (busy || !running) return;
+    busy = true;
+    try {
+      const n = await task();
+      if (n) logger.info({ [name]: n }, `${name} sweep done`);
+    } catch (err) {
+      logger.error({ err }, `${name} sweep failed`);
+    } finally {
+      busy = false;
+    }
+  };
+  const timer = setInterval(tick, ms);
+  void tick();
+  return timer;
+}
+
 async function loop() {
   await connectCache();
   logger.info(
     { payments: config.paymentsMode, mail: config.MAIL_PROVIDER, kafka: kafkaEnabled(), cad: config.CAD_ANALYSIS_ENABLED },
     'worker started',
   );
+  const sweeps = [every('orphanFiles', ORPHAN_SWEEP_MS, removeOrphanFiles), every('embedded', EMBED_SWEEP_MS, backfillProductEmbeddings)];
   while (running) {
     try {
       const expired = await expireReservations();
@@ -111,16 +135,6 @@ async function loop() {
       if (expiredQuotes) logger.info({ expiredQuotes }, 'expired unaccepted fabrication quotes');
       const unaccepted = await cancelUnaccepted();
       if (unaccepted) logger.info({ unaccepted }, 'cancelled paid orders no shop accepted in time');
-      if (Date.now() - lastOrphanSweep > ORPHAN_SWEEP_MS) {
-        lastOrphanSweep = Date.now();
-        const removed = await removeOrphanFiles();
-        if (removed) logger.info({ removed }, 'removed unattached uploads');
-      }
-      if (Date.now() - lastEmbedSweep > EMBED_SWEEP_MS) {
-        lastEmbedSweep = Date.now();
-        const embedded = await backfillProductEmbeddings();
-        if (embedded) logger.info({ embedded }, 'embedded catalog products for search');
-      }
       const processed = await drain();
       const streamed = await relay();
       if (processed === 0 && streamed === 0 && expired === 0 && expiredQuotes === 0) await new Promise((r) => setTimeout(r, POLL_MS));
@@ -129,6 +143,7 @@ async function loop() {
       await new Promise((r) => setTimeout(r, POLL_MS));
     }
   }
+  sweeps.forEach(clearInterval);
   await closeKafka();
   await closeCache();
   await pool.end();
