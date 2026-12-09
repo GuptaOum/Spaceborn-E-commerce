@@ -22,15 +22,15 @@
   --color-surface-card: #fffbf7;
   --color-surface-muted: #fcedde;
 
-  /* Storefront Studio theme. These are the Sunrise preset; the published theme overrides them on <html>. */
-  --color-sb-canvas: #fee9d7;
-  --color-sb-card: #fffbf7;
-  --color-sb-line: #f9bf8f;
-  --color-sb-ink: #34222e;
-  --color-sb-muted: #7a6274;
+  /* Storefront Studio theme. These are the Studio preset; the published theme overrides them on <html>. */
+  --color-sb-canvas: #f5f5f4;
+  --color-sb-card: #ffffff;
+  --color-sb-line: #e7e5e4;
+  --color-sb-ink: #1c1917;
+  --color-sb-muted: #625c57;
   --color-sb-brand: #0c831f;
   --color-sb-brand-strong: #0a6e1a;
-  --color-sb-brand-soft: #f2fcf4;
+  --color-sb-brand-soft: #effaf1;
 }
 
 body {
@@ -42,6 +42,7 @@ body {
 
 h1, h2, h3, h4, h5, h6 {
   font-family: var(--font-display);
+  letter-spacing: -0.015em;
 }
 
 /* Hide scrollbar for category aisles */

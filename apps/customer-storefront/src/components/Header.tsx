@@ -206,7 +206,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Minimalist Search Bar with Semantic Enter Key Navigation */}
           <div className="relative flex-1 max-w-xl hidden md:block">
-            <div className="flex items-center rounded-xl bg-sb-canvas/50 border border-sb-line/70 hover:bg-sb-card focus-within:bg-white focus-within:border-[#059669] focus-within:ring-2 focus-within:ring-[#059669]/10 transition-all overflow-hidden px-3.5 py-2">
+            <div className="flex items-center rounded-xl bg-sb-canvas/50 border border-sb-line/70 hover:bg-sb-card focus-within:bg-white focus-within:border-sb-brand focus-within:ring-2 focus-within:ring-sb-brand/10 transition-[background-color,border-color,box-shadow] overflow-hidden px-3.5 py-2">
               <Search className="w-4 h-4 text-sb-muted mr-2.5 shrink-0" />
               <input
                 ref={searchInputRef}

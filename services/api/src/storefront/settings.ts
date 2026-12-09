@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const THEME_PRESETS = ['sunrise', 'ocean', 'mint', 'graphite'] as const;
+export const THEME_PRESETS = ['studio', 'sunrise', 'ocean', 'mint', 'graphite'] as const;
 export const CTA_PAGES = ['catalog', 'fabrication', 'b2b', 'datasheets', 'compare', 'about', 'contact', 'warranty'] as const;
 export const SLIDE_TONES = ['sky', 'coral', 'green', 'amber', 'plum'] as const;
 
@@ -90,7 +90,7 @@ export const storefrontSettings = z.object({
 export type StorefrontSettings = z.infer<typeof storefrontSettings>;
 
 export const DEFAULT_SETTINGS: StorefrontSettings = {
-  theme: { preset: 'sunrise', accent: null },
+  theme: { preset: 'studio', accent: null },
   announcement: {
     enabled: false,
     text: 'Free delivery on orders above ₹499 from each shop',

@@ -337,7 +337,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
         {/* Quick-Commerce Category Pills / Chips Rail (browsing only; the sidebar and filters cover this while searching) */}
         {!isSearching && (
-        <div className="mb-4 sm:mb-6 bg-sb-card rounded-2xl sm:rounded-3xl border border-sb-line/60 p-3 sm:p-4 shadow-xs">
+        <div className="lg:hidden mb-4 sm:mb-6 bg-sb-card rounded-2xl sm:rounded-3xl border border-sb-line/60 p-3 sm:p-4 shadow-xs">
           <div className="flex items-center justify-between mb-2.5 px-1">
             <span className="text-xs font-bold text-sb-ink flex items-center gap-1.5 uppercase tracking-wider">
               <LayoutGrid className="w-3.5 h-3.5 text-sb-brand" />
@@ -731,7 +731,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 </div>
               </div>
             ) : viewMode === 'grid' ? (
-              <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
                 {filteredProducts.map(product => (
                   <ProductCard
                     key={product.id}

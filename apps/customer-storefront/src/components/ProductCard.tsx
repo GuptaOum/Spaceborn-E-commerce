@@ -88,143 +88,111 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const ratingScore = product.rating || 0;
   const reviewsCount = product.reviewsCount || 0;
 
+  const press = 'transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96]';
+
   return (
     <article
       onClick={() => onSelect(product)}
-      className="bg-sb-card border border-sb-line/60 hover:border-sb-brand hover:shadow-md rounded-2xl p-2.5 sm:p-3 transition-all duration-200 flex flex-col justify-between group overflow-hidden cursor-pointer relative shadow-2xs"
+      className="group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl bg-sb-card ring-1 ring-sb-line/70 transition-shadow duration-200 hover:shadow-[0_8px_24px_-12px_rgba(28,25,23,0.25)] hover:ring-sb-line"
     >
-      {/* Top Header: Delivery ETA & Badges */}
-      <div className="flex items-center justify-between gap-1 mb-1.5 relative z-10 min-h-[22px]">
-        {/* Delivery ETA Pill */}
-        <span className="inline-flex items-center gap-0.5 sm:gap-1 text-[9px] sm:text-[10px] font-bold text-sb-brand bg-sb-brand-soft border border-sb-brand/20 px-1.5 py-0.5 rounded-md shrink-0">
-          <Zap className="w-2.5 h-2.5 fill-sb-brand" />
-          <span>{deliveryTime} MINS</span>
-        </span>
-
-        <div className="flex items-center gap-1 shrink-0">
-          {/* Discount Pill */}
-          {discountPercent && discountPercent > 0 ? (
-            <span className="bg-[#e2434b] text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow-2xs">
-              {discountPercent}% OFF
-            </span>
-          ) : null}
-
-          {/* Quick View Button (Desktop Hover) */}
-          <button
-            onClick={handleQuickViewClick}
-            className="w-5 h-5 rounded-full bg-white text-sb-ink/60 hover:text-sb-brand hover:bg-white hidden md:flex items-center justify-center transition opacity-0 group-hover:opacity-100 cursor-pointer shadow-2xs border border-sb-line/40"
-            title="Quick View"
-          >
-            <Eye className="w-3 h-3" />
-          </button>
-        </div>
-      </div>
-
-      {/* Product Image Canvas */}
-      <div className="w-full h-32 sm:h-36 rounded-xl bg-white border border-sb-line/30 flex items-center justify-center p-2 mb-2 overflow-hidden relative">
+      {/* Image well: the product is the hero of the card */}
+      <div className="relative aspect-[5/4] w-full overflow-hidden bg-sb-canvas/70">
         <img
           src={imgSrc}
           alt={product.name}
-          className="max-h-full max-w-full object-contain transition-transform duration-300 ease-out group-hover:scale-105 will-change-transform"
+          className="h-full w-full object-contain p-3 mix-blend-multiply transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]"
           loading="lazy"
           onError={() => setImgSrc('/spaceborn-logo.svg')}
         />
 
-        {/* Our Pick Badge: Only on verified selected products */}
-        {isOurPick && (
-          <span className="absolute bottom-1.5 left-1.5 z-10 inline-flex items-center gap-0.5 rounded-md bg-amber-50 border border-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800 shadow-2xs">
-            ★ Our Pick
-          </span>
-        )}
-      </div>
-
-      {/* Product Body Details */}
-      <div className="flex-1 flex flex-col justify-between">
-        <div>
-          {product.stock > 0 && product.stock <= 5 && (
-            <div className="mb-0.5 text-right text-[9.5px] font-bold text-[#e2434b]">Only {product.stock} left</div>
-          )}
-
-          {/* Product Title (2-line clamped) */}
-          <h3 className="text-xs sm:text-[13px] font-bold text-sb-ink line-clamp-2 leading-snug group-hover:text-sb-brand transition-colors mb-1 min-h-[32px]">
-            {product.name}
-          </h3>
-
-          {reviewsCount > 0 ? (
-            <div className="flex items-center gap-1 text-[10px] text-sb-muted mb-2">
-              <div className="flex items-center text-amber-400">
-                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-              </div>
-              <span className="font-bold text-sb-ink">{ratingScore}</span>
-              <span className="text-sb-muted">({reviewsCount})</span>
-            </div>
-          ) : (
-            <p className="mb-2 text-[10px] text-sb-muted">No reviews yet</p>
+        <div className="absolute left-2 top-2 flex flex-col items-start gap-1">
+          {discountPercent && discountPercent > 0 ? (
+            <span className="rounded-md bg-sb-ink px-1.5 py-0.5 text-[10px] font-bold text-white">−{discountPercent}%</span>
+          ) : null}
+          {isOurPick && (
+            <span className="rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-amber-200">★ Our pick</span>
           )}
         </div>
 
-        {/* Pricing & Add to Cart Action */}
-        <div className="pt-2 border-t border-sb-line/30 flex items-center justify-between gap-1.5 mt-auto">
-          <div className="flex flex-col min-w-0">
-            <div className="flex items-baseline gap-1 flex-wrap">
-              <span className="text-xs sm:text-sm font-black text-sb-ink leading-tight">
-                ₹{product.price.toLocaleString('en-IN')}
-              </span>
+        {onQuickView && (
+          <button
+            onClick={handleQuickViewClick}
+            className="absolute right-2 top-2 hidden h-8 w-8 items-center justify-center rounded-full bg-white/95 text-sb-ink opacity-0 shadow-sm ring-1 ring-sb-line transition-opacity duration-150 hover:text-sb-brand group-hover:opacity-100 focus-visible:opacity-100 md:flex cursor-pointer"
+            title="Quick view"
+            aria-label={`Quick view ${product.name}`}
+          >
+            <Eye className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Details */}
+      <div className="flex flex-1 flex-col p-3 sm:p-3.5">
+        <div className="mb-1.5 flex items-center gap-2 text-[11px] text-sb-muted">
+          <span className="inline-flex items-center gap-0.5 font-semibold text-sb-brand">
+            <Zap className="h-3 w-3 fill-current" />
+            {deliveryTime} min
+          </span>
+          {reviewsCount > 0 && (
+            <span className="inline-flex items-center gap-0.5">
+              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+              <span className="font-semibold text-sb-ink">{ratingScore}</span>
+              <span>({reviewsCount})</span>
+            </span>
+          )}
+          {product.stock > 0 && product.stock <= 5 && <span className="ml-auto font-semibold text-[#c2410c]">Only {product.stock} left</span>}
+        </div>
+
+        <h3 className="mb-3 line-clamp-2 min-h-[2.5rem] text-[13px] font-medium leading-snug text-sb-ink sm:text-sm">{product.name}</h3>
+
+        <div className="mt-auto flex items-end justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-1.5">
+              <span className="text-base font-bold tabular-nums text-sb-ink">₹{product.price.toLocaleString('en-IN')}</span>
               {product.originalPrice && product.originalPrice > product.price && (
-                <span className="text-[9.5px] text-sb-muted line-through font-medium leading-tight">
-                  ₹{product.originalPrice}
-                </span>
+                <span className="text-xs tabular-nums text-sb-muted line-through">₹{product.originalPrice.toLocaleString('en-IN')}</span>
               )}
             </div>
-            <span className="text-[8.5px] text-sb-muted font-medium leading-none mt-0.5">
-              (Incl. GST)
-            </span>
+            <span className="text-[10px] text-sb-muted">incl. GST</span>
           </div>
 
-          {/* Stepper / Add Button */}
-          <div onClick={(e) => e.stopPropagation()} className="shrink-0 w-[64px] sm:w-[72px] h-7 sm:h-8">
+          <div onClick={(e) => e.stopPropagation()} className="h-9 w-[84px] shrink-0">
             {product.stock > 0 ? (
               !isAdded || quantity === 0 ? (
                 <button
                   type="button"
                   onClick={handleAdd}
-                  className={`w-full h-full rounded-lg border border-sb-brand text-sb-brand bg-sb-brand-soft hover:bg-sb-brand hover:text-white font-bold text-[10px] sm:text-[11px] transition-all flex items-center justify-center gap-0.5 shadow-2xs cursor-pointer active:scale-95 ${
-                    isPopping ? 'scale-95' : ''
-                  }`}
+                  aria-label={`Add ${product.name} to cart`}
+                  className={`flex h-full w-full items-center justify-center gap-1 rounded-full bg-sb-ink text-xs font-semibold text-white hover:bg-sb-brand cursor-pointer ${press} ${isPopping ? 'scale-[0.96]' : ''}`}
                 >
-                  <span>ADD</span>
-                  <Plus className="w-3 h-3 stroke-[2.5]" />
+                  <Plus className="h-3.5 w-3.5" strokeWidth={2.5} /> Add
                 </button>
               ) : (
-                <div
-                  className={`w-full h-full rounded-lg bg-sb-brand text-white flex items-center justify-between px-1.5 font-bold text-xs shadow-2xs animate-in zoom-in-95 duration-150 ${
-                    isPopping ? 'scale-95' : ''
-                  }`}
-                >
+                <div className={`flex h-full w-full items-center justify-between rounded-full bg-sb-brand px-1 text-white ${press} ${isPopping ? 'scale-[0.96]' : ''}`}>
                   <button
                     type="button"
                     onClick={handleDecrement}
-                    className="w-4 h-4 sm:w-5 sm:h-5 flex items-center justify-center hover:bg-black/20 rounded transition-colors active:scale-90 cursor-pointer"
+                    className={`flex h-7 w-7 items-center justify-center rounded-full hover:bg-black/15 cursor-pointer ${press}`}
                     title="Decrease"
+                    aria-label="Decrease"
                   >
-                    <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3 stroke-[3]" />
+                    <Minus className="h-3.5 w-3.5" strokeWidth={2.5} />
                   </button>
-                  <span className="text-[11px] sm:text-[12px] font-black tabular-nums">{quantity}</span>
+                  <span className="text-sm font-bold tabular-nums">{quantity}</span>
                   <button
                     type="button"
                     onClick={handleIncrement}
                     disabled={quantity >= product.stock}
-                    className="w-4 h-4 sm:w-5 sm:h-5 flex items-center justify-center hover:bg-black/20 rounded transition-colors active:scale-90 cursor-pointer disabled:opacity-30"
+                    className={`flex h-7 w-7 items-center justify-center rounded-full hover:bg-black/15 disabled:opacity-30 cursor-pointer ${press}`}
                     title="Increase"
+                    aria-label="Increase"
                   >
-                    <Plus className="w-2.5 h-2.5 sm:w-3 sm:h-3 stroke-[3]" />
+                    <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
                   </button>
                 </div>
               )
             ) : (
-              <span className="w-full h-full px-1 rounded-lg font-bold text-[8.5px] bg-sb-canvas/50 text-sb-muted border border-sb-line/50 uppercase flex items-center justify-center">
-                Out of Stock
-              </span>
+              <span className="flex h-full w-full items-center justify-center rounded-full bg-sb-canvas text-[11px] font-semibold text-sb-muted">Sold out</span>
             )}
           </div>
         </div>

@@ -76,7 +76,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
 
   return (
     <div 
-      className="relative rounded-3xl overflow-hidden shadow-sm border border-sb-line/60 select-none group bg-sb-card"
+      className="relative rounded-3xl overflow-hidden ring-1 ring-sb-line/70 select-none group bg-sb-card"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
     >
@@ -126,7 +126,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
               {/* Center Content: Two Columns (Text Left, Real Media Right) */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-4 md:gap-6 items-center my-auto">
                 <div className={`${slide.imageUrl ? 'md:col-span-7 lg:col-span-8' : 'md:col-span-12'} space-y-1.5 sm:space-y-3`}>
-                  <h2 className="text-lg sm:text-2xl md:text-3xl lg:text-[28px] font-black text-sb-ink tracking-tight leading-snug">
+                  <h2 className="text-lg sm:text-2xl md:text-3xl lg:text-[28px] font-bold text-sb-ink tracking-tight leading-tight">
                     <span>{slide.title} </span>
                     {slide.highlight && (
                       <span className={`${tone.highlight} underline decoration-current/25 decoration-2 underline-offset-4`}>
@@ -145,7 +145,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
                     <button
                       type="button"
                       onClick={go}
-                      className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-sb-brand hover:bg-sb-brand-strong text-white font-extrabold text-xs sm:text-sm transition-all shadow-sm active:scale-95 cursor-pointer group/btn"
+                      className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full bg-sb-ink hover:bg-sb-brand text-white font-semibold text-xs sm:text-sm transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer group/btn"
                     >
                       <span>{slide.ctaLabel}</span>
                       <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] group-hover/btn:translate-x-1 transition-transform" />
@@ -158,12 +158,12 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
                   <div className="hidden sm:flex md:col-span-5 lg:col-span-4 justify-center md:justify-end">
                     <div 
                       onClick={go}
-                      className="relative w-full max-w-[280px] sm:max-w-[320px] md:max-w-none h-32 sm:h-40 md:h-48 rounded-2xl overflow-hidden bg-white border border-sb-line/60 shadow-sm p-1.5 flex items-center justify-center cursor-pointer group/media hover:shadow-md transition-all"
+                      className="relative w-full max-w-[280px] sm:max-w-[320px] md:max-w-none h-32 sm:h-40 md:h-48 rounded-2xl overflow-hidden bg-white ring-1 ring-sb-line/70 p-1.5 flex items-center justify-center cursor-pointer group/media transition-shadow hover:shadow-md"
                     >
                       <img
                         src={slide.imageUrl}
                         alt={[slide.title, slide.highlight].filter(Boolean).join(' ')}
-                        className="w-full h-full object-contain rounded-xl group-hover/media:scale-105 transition-transform duration-300"
+                        className="w-full h-full object-contain rounded-xl group-hover/media:scale-[1.03] transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
                         loading={idx === 0 ? 'eager' : 'lazy'}
                       />
                     </div>
@@ -200,7 +200,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
             <button
               type="button"
               onClick={() => handleArrowClick('left')}
-              className={`absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-sb-ink hidden sm:flex items-center justify-center shadow-md backdrop-blur-xs transition-all duration-200 cursor-pointer border border-sb-line/70 z-20 hover:scale-110 active:scale-90 ${
+              className={`absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-sb-ink hidden sm:flex items-center justify-center shadow-md backdrop-blur-xs transition-all duration-200 cursor-pointer border border-sb-line/70 z-20 active:scale-95 ${
                 isArrowAnimating === 'left' ? 'animate-arrow-bounce ring-2 ring-sb-brand' : ''
               }`}
               aria-label="Previous slide"
@@ -210,7 +210,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
             <button
               type="button"
               onClick={() => handleArrowClick('right')}
-              className={`absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-sb-ink hidden sm:flex items-center justify-center shadow-md backdrop-blur-xs transition-all duration-200 cursor-pointer border border-sb-line/70 z-20 hover:scale-110 active:scale-90 ${
+              className={`absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 hover:bg-white text-sb-ink hidden sm:flex items-center justify-center shadow-md backdrop-blur-xs transition-all duration-200 cursor-pointer border border-sb-line/70 z-20 active:scale-95 ${
                 isArrowAnimating === 'right' ? 'animate-arrow-bounce ring-2 ring-sb-brand' : ''
               }`}
               aria-label="Next slide"
@@ -222,11 +222,11 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
       </div>
 
       {/* Quick service anchors beneath the slider */}
-      <div className="grid grid-cols-2 md:grid-cols-4 bg-sb-card divide-x divide-y md:divide-y-0 divide-sb-line/40 border-t border-sb-line/60">
+      <div className="grid grid-cols-2 md:grid-cols-4 bg-sb-card divide-x divide-y md:divide-y-0 divide-sb-line/70 border-t border-sb-line/70">
         <button
           type="button"
           onClick={() => onNavigate('fabrication')}
-          className="p-3 text-left hover:bg-sb-canvas/50 transition flex items-center gap-2.5 cursor-pointer group"
+          className="p-3 text-left hover:bg-sb-canvas/60 transition-colors flex items-center gap-2.5 cursor-pointer group"
         >
           <div className="w-8 h-8 rounded-lg bg-[#ebf5ff] text-[#0284c7] flex items-center justify-center shrink-0 border border-[#0284c7]/20 group-hover:scale-105 transition-transform">
             <Box className="w-4 h-4" />
@@ -240,7 +240,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
         <button
           type="button"
           onClick={() => goToCategory('3d-printing')}
-          className="p-3 text-left hover:bg-sb-canvas/50 transition flex items-center gap-2.5 cursor-pointer group"
+          className="p-3 text-left hover:bg-sb-canvas/60 transition-colors flex items-center gap-2.5 cursor-pointer group"
         >
           <div className="w-8 h-8 rounded-lg bg-[#fef2f2] text-[#e2434b] flex items-center justify-center shrink-0 border border-[#e2434b]/20 group-hover:scale-105 transition-transform">
             <Wrench className="w-4 h-4" />
@@ -254,7 +254,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
         <button
           type="button"
           onClick={() => goToCategory('dev-boards')}
-          className="p-3 text-left hover:bg-sb-canvas/50 transition flex items-center gap-2.5 cursor-pointer group"
+          className="p-3 text-left hover:bg-sb-canvas/60 transition-colors flex items-center gap-2.5 cursor-pointer group"
         >
           <div className="w-8 h-8 rounded-lg bg-[#f0fdf4] text-[#059669] flex items-center justify-center shrink-0 border border-[#059669]/20 group-hover:scale-105 transition-transform">
             <Cpu className="w-4 h-4" />
@@ -268,7 +268,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ onNavigate, onSelectCate
         <button
           type="button"
           onClick={() => onNavigate('catalog')}
-          className="p-3 text-left hover:bg-sb-canvas/50 transition flex items-center gap-2.5 cursor-pointer group"
+          className="p-3 text-left hover:bg-sb-canvas/60 transition-colors flex items-center gap-2.5 cursor-pointer group"
         >
           <div className="w-8 h-8 rounded-lg bg-[#fefce8] text-[#ca8a04] flex items-center justify-center shrink-0 border border-[#ca8a04]/20 group-hover:scale-105 transition-transform">
             <Zap className="w-4 h-4" />

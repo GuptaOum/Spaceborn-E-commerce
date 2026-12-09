@@ -31,7 +31,12 @@ const TILE_COLOURS = [
   { color: '#0f766e', bg: '#CCFBF1' },
 ];
 
-const SECTION_CARD = 'bg-sb-card rounded-2xl sm:rounded-3xl p-3.5 sm:p-6 shadow-xs border border-sb-line/60';
+// Sections sit straight on the page, separated by space rather than boxes.
+const SECTION = 'pt-2 sm:pt-4';
+const LINK =
+  'group/link inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-sm font-semibold text-sb-ink ring-1 ring-sb-line hover:bg-sb-card hover:ring-sb-ink/20 cursor-pointer transition-[background-color,box-shadow] duration-150';
+const TILE =
+  'group flex flex-col items-center gap-1.5 rounded-2xl bg-sb-card px-1 py-2.5 text-center sm:gap-2 sm:p-3 ring-1 ring-sb-line/70 cursor-pointer transition-[box-shadow,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover:-translate-y-0.5 hover:shadow-[0_8px_24px_-14px_rgba(28,25,23,0.3)] active:scale-[0.97]';
 
 export const HomeView: React.FC<HomeViewProps> = ({
   products,
@@ -46,7 +51,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const sections = settings?.home.sections.filter((s) => s.visible) ?? [];
 
   const productGrid = (list: Product[]) => (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
       {list.map((product) => (
         <ProductCard
           key={product.id}
@@ -61,17 +66,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
 
   const sectionHeader = (section: HomeSection, linkLabel: string, onClick: () => void) => (
-    <div className="flex items-center justify-between mb-4">
+    <div className="mb-4 flex items-end justify-between gap-4 sm:mb-5">
       <div>
-        <h2 className="text-base sm:text-lg font-bold text-sb-ink">{section.title}</h2>
-        {section.subtitle && <p className="text-xs text-sb-muted mt-0.5">{section.subtitle}</p>}
+        <h2 className="text-xl font-bold tracking-tight text-sb-ink sm:text-2xl">{section.title}</h2>
+        {section.subtitle && <p className="mt-1 text-sm text-sb-muted">{section.subtitle}</p>}
       </div>
-      <button
-        onClick={onClick}
-        className="text-xs font-bold text-[#e2434b] hover:text-[#c7323a] flex items-center space-x-1 cursor-pointer shrink-0"
-      >
+      <button onClick={onClick} className={LINK}>
         <span>{linkLabel}</span>
-        <ArrowRight className="w-4 h-4" />
+        <ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover/link:translate-x-0.5" />
       </button>
     </div>
   );
@@ -79,19 +81,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const renderSection = (section: HomeSection) => {
     if (section.type === 'categories') {
       return (
-        <section key={section.id} className={SECTION_CARD}>
-          <div className="flex items-center justify-between mb-3 sm:mb-4">
-            <h2 className="text-base sm:text-lg font-bold text-sb-ink">{section.title || 'Shop by Category'}</h2>
-            <button
-              onClick={() => onNavigate('catalog')}
-              className="text-xs font-bold text-[#e2434b] hover:text-[#c7323a] flex items-center space-x-1 cursor-pointer"
-            >
-              <span>View All</span>
-              <ChevronRight className="w-4 h-4" />
+        <section key={section.id} className={SECTION}>
+          <div className="mb-4 flex items-end justify-between gap-4 sm:mb-5">
+            <h2 className="text-xl font-bold tracking-tight text-sb-ink sm:text-2xl">{section.title || 'Shop by category'}</h2>
+            <button onClick={() => onNavigate('catalog')} className={LINK}>
+              <span>View all</span>
+              <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="grid grid-cols-4 md:grid-cols-7 gap-1.5 sm:gap-3">
+          <div className="grid grid-cols-4 gap-2 sm:gap-3 md:grid-cols-6">
             {categories.map((cat, index) => {
               const tile = TILE_COLOURS[index % TILE_COLOURS.length]!;
               return (
@@ -99,15 +98,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   type="button"
                   key={cat.id}
                   onClick={() => onSelectCategory(cat.name)}
-                  className="group flex flex-col items-center text-center p-1 sm:p-2 rounded-2xl hover:bg-sb-canvas/40 border border-transparent hover:border-sb-line/50 transition-all cursor-pointer"
+                  className={TILE}
                 >
                   <div
                     style={{ backgroundColor: tile.bg }}
-                    className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl border border-black/5 flex items-center justify-center group-hover:scale-105 transition-all shadow-xs mb-1.5 sm:mb-2"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl sm:h-14 sm:w-14"
                   >
                     <CategoryIcon icon={cat.icon} className="w-5 h-5 sm:w-6 sm:h-6" style={{ color: tile.color }} />
                   </div>
-                  <span className="text-[10px] sm:text-xs font-medium text-sb-ink leading-tight group-hover:text-[#e2434b] transition-colors line-clamp-2 break-words">
+                  <span className="line-clamp-2 text-[11px] font-medium leading-tight text-sb-ink sm:text-[13px]">
                     {cat.name}
                   </span>
                 </button>
@@ -116,22 +115,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('catalog')}
-              className="group flex flex-col items-center text-center p-1 sm:p-2 rounded-2xl hover:bg-sb-canvas/40 border border-transparent hover:border-sb-line/50 transition-all cursor-pointer"
+              className={TILE}
             >
-              <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl border border-black/5 bg-[#FCE7F3] flex items-center justify-center group-hover:scale-105 transition-all shadow-xs mb-1.5 sm:mb-2">
+              <div className="bg-[#FCE7F3] flex h-10 w-10 items-center justify-center rounded-xl sm:h-14 sm:w-14">
                 <Package className="w-5 h-5 sm:w-6 sm:h-6 text-[#be185d]" />
               </div>
-              <span className="text-[10px] sm:text-xs font-medium text-sb-ink leading-tight line-clamp-2">All Items</span>
+              <span className="line-clamp-2 text-[11px] font-medium leading-tight text-sb-ink sm:text-[13px]">All Items</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigate('fabrication')}
-              className="group flex flex-col items-center text-center p-1 sm:p-2 rounded-2xl hover:bg-sb-canvas/40 border border-transparent hover:border-sb-line/50 transition-all cursor-pointer"
+              className={TILE}
             >
-              <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl border border-black/5 bg-sb-ink flex items-center justify-center group-hover:scale-105 transition-all shadow-xs mb-1.5 sm:mb-2">
+              <div className="bg-sb-ink flex h-10 w-10 items-center justify-center rounded-xl sm:h-14 sm:w-14">
                 <Cable className="w-5 h-5 sm:w-6 sm:h-6 text-[#f8cb46]" />
               </div>
-              <span className="text-[10px] sm:text-xs font-bold text-sb-ink leading-tight line-clamp-1">Print request</span>
+              <span className="line-clamp-1 text-[11px] font-medium leading-tight text-sb-ink sm:text-[13px]">Print request</span>
             </button>
           </div>
         </section>
@@ -142,7 +141,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       const trending = products.slice(0, 16);
       if (trending.length === 0) return null;
       return (
-        <section key={section.id} className={SECTION_CARD}>
+        <section key={section.id} className={SECTION}>
           {sectionHeader({ ...section, title: section.title || 'Trending Electronics' }, 'See all', () => onNavigate('catalog'))}
           {productGrid(trending)}
         </section>
@@ -154,7 +153,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const rail = products.filter((p) => inCategory(p, category.id)).slice(0, 8);
     if (rail.length === 0) return null;
     return (
-      <section key={section.id} className={SECTION_CARD}>
+      <section key={section.id} className={SECTION}>
         {sectionHeader({ ...section, title: section.title || category.name }, 'View all', () => onSelectCategory(category.name))}
         {productGrid(rail)}
       </section>
@@ -163,7 +162,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div className="min-h-screen bg-sb-canvas text-sb-ink pb-24">
-      <main className="max-w-7xl mx-auto px-3 sm:px-4 pt-3 sm:pt-6 space-y-4 sm:space-y-6">
+      <main className="mx-auto max-w-7xl space-y-8 px-3 pt-3 sm:space-y-12 sm:px-4 sm:pt-6">
         <HeroSlider onNavigate={onNavigate} onSelectCategory={onSelectCategory} />
         {sections.map(renderSection)}
       </main>

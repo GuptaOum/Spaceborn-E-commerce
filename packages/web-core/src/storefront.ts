@@ -1,6 +1,6 @@
 /** Storefront Studio: settings shape shared by the admin editor and the storefront renderer. */
 
-export const THEME_PRESET_IDS = ['sunrise', 'ocean', 'mint', 'graphite'] as const;
+export const THEME_PRESET_IDS = ['studio', 'sunrise', 'ocean', 'mint', 'graphite'] as const;
 export type ThemePresetId = (typeof THEME_PRESET_IDS)[number];
 
 export const CTA_PAGES = ['catalog', 'fabrication', 'b2b', 'datasheets', 'compare', 'about', 'contact', 'warranty'] as const;
@@ -102,6 +102,10 @@ export interface Palette {
 }
 
 export const THEME_PRESETS: Record<ThemePresetId, { label: string; palette: Palette }> = {
+  studio: {
+    label: 'Studio (clean neutral)',
+    palette: { canvas: '#f5f5f4', card: '#ffffff', line: '#e7e5e4', ink: '#1c1917', muted: '#625c57', brand: '#0c831f', brandStrong: '#0a6e1a', brandSoft: '#effaf1' },
+  },
   sunrise: {
     label: 'Sunrise (warm cream)',
     palette: { canvas: '#fee9d7', card: '#fffbf7', line: '#f9bf8f', ink: '#34222e', muted: '#7a6274', brand: '#0c831f', brandStrong: '#0a6e1a', brandSoft: '#f2fcf4' },
@@ -128,7 +132,7 @@ function mix(hex: string, other: string, weight: number): string {
 
 /** The palette for a theme, with the accent (if any) replacing the brand colour and its shades. */
 export function resolvePalette(theme: StorefrontSettings['theme']): Palette {
-  const base = THEME_PRESETS[theme.preset]?.palette ?? THEME_PRESETS.sunrise.palette;
+  const base = THEME_PRESETS[theme.preset]?.palette ?? THEME_PRESETS.studio.palette;
   if (!theme.accent) return base;
   return { ...base, brand: theme.accent, brandStrong: mix(theme.accent, '#000000', 0.15), brandSoft: mix(theme.accent, '#ffffff', 0.92) };
 }
