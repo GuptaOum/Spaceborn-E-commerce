@@ -7,6 +7,9 @@ import {
 } from '../auth.js';
 import { addMember, audit, listAudit, listMembers, listRegions, memberEmail, regionList, removeMember, updateMember } from '../admin/team.js';
 import { approveSubmission, findSimilar, getAdminSubmission, listAdminSubmissions, pipeImage, rejectSubmission, submissionImage } from '../catalog/submissions.js';
+import type pg from 'pg';
+import * as adminStores from '../admin/stores.js';
+import { db, ormFor } from '../db/orm.js';
 import { pool, withTransaction, type Db } from '../db/pool.js';
 import { recordRefund, refundOwed, settleRefundStatus, type RefundRequest } from '../payments/refunds.js';
 import { conflict, forbidden, notFound, parse } from '../errors.js';
@@ -153,57 +156,17 @@ adminRouter.get('/stores', async (req, res) => {
     pagination.extend({ status: z.enum(['pending', 'approved', 'rejected', 'suspended']).optional() }),
     req.query,
   );
-  const { rows } = await pool.query(
-    `select s.id, s.name, s.phone, s.gstin, s.address_line as "addressLine", s.city, s.pincode,
-            s.latitude, s.longitude, s.delivery_radius_km as "deliveryRadiusKm", s.status, s.is_online as "isOnline",
-            s.review_note as "reviewNote", s.created_at as "createdAt",
-            u.email as "ownerEmail", u.full_name as "ownerName"
-       from stores s join users u on u.id = s.owner_id
-      where ($1::store_status is null or s.status = $1) and ${CITY('$4')}
-      order by s.created_at desc
-      limit $2 offset $3`,
-    [q.status ?? null, q.limit, q.offset, scopeCities(adminScope(req))],
-  );
-  res.json({ stores: rows });
+  res.json({ stores: await adminStores.listStores(q.status ?? null, scopeCities(adminScope(req)), q.limit, q.offset) });
 });
 
 // Everything one store has put on its shelf, so an admin can review a vendor's listings in one place.
 adminRouter.get('/stores/:id/inventory', async (req, res) => {
   const id = parse(uuid, req.params.id);
-  const cities = scopeCities(adminScope(req));
-  const store = await pool.query(
-    `select s.id, s.name, s.city, s.status, s.is_online as "isOnline" from stores s where s.id = $1 and ${CITY('$2')}`,
-    [id, cities],
-  );
-  if (!store.rows[0]) throw notFound('Store not found');
-  const { rows } = await pool.query(
-    `select p.id as "productId", p.sku, p.name, p.brand, p.category_id as "categoryId", c.name as "categoryName",
-            p.mrp, p.badges, p.is_active as "isActive",
-            i.price, i.stock, i.is_listed as "isListed", i.updated_at as "updatedAt",
-            i.hold_kind as "holdKind", i.hold_reason as "holdReason", (i.price > p.mrp) as "aboveMrp",
-            (select coalesce(sum(oi.quantity), 0)::int
-               from order_items oi join orders o on o.id = oi.order_id
-              where oi.product_id = p.id and o.store_id = i.store_id
-                and o.status not in ('pending_payment', 'cancelled', 'expired')) as "unitsSold",
-            (select coalesce(sum(oi.quantity), 0)::int
-               from order_items oi join orders o on o.id = oi.order_id
-              where oi.product_id = p.id and o.store_id = i.store_id
-                and o.status = 'pending_payment') as "unitsHeld",
-            case when p.image_key is not null then '/v1/catalog/products/' || p.id::text || '/image' else p.image_url end as "imageUrl"
-       from inventory i
-       join products p on p.id = i.product_id
-       join categories c on c.id = p.category_id
-      where i.store_id = $1
-      order by i.is_listed desc, c.name, p.name
-      limit 500`,
-    [id],
-  );
-  const pending = await pool.query<{ n: number }>(
-    `select count(*)::int as n from product_submissions where store_id = $1 and status = 'pending'`,
-    [id],
-  );
+  const store = await adminStores.scopedStore(id, scopeCities(adminScope(req)));
+  if (!store) throw notFound('Store not found');
+  const [rows, pendingProposals] = await Promise.all([adminStores.storeShelf(id), adminStores.pendingProposalCount(id)]);
   res.json({
-    store: store.rows[0],
+    store,
     items: rows,
     summary: {
       listed: rows.filter((r) => r.isListed).length,
@@ -212,7 +175,7 @@ adminRouter.get('/stores/:id/inventory', async (req, res) => {
       outOfStock: rows.filter((r) => r.isListed && r.stock === 0).length,
       aboveMrp: rows.filter((r) => r.isListed && r.aboveMrp).length,
       onHold: rows.filter((r) => r.holdKind).length,
-      pendingProposals: pending.rows[0]?.n ?? 0,
+      pendingProposals,
     },
   });
 });
@@ -220,54 +183,29 @@ adminRouter.get('/stores/:id/inventory', async (req, res) => {
 adminRouter.get('/stores/:id/messages', async (req, res) => {
   const id = parse(uuid, req.params.id);
   const after = parse(z.object({ after: z.coerce.number().int().min(0).default(0) }), req.query).after;
-  const store = await pool.query(`select s.id from stores s where s.id = $1 and ${CITY('$2')}`, [id, scopeCities(adminScope(req))]);
-  if (!store.rows[0]) throw notFound('Store not found');
-  const { rows } = await pool.query(
-    `select id, sender_role as "senderRole", body, created_at as "createdAt"
-       from store_messages where store_id = $1 and id > $2 order by id limit 100`,
-    [id, after],
-  );
-  res.json({ messages: rows });
+  if (!(await adminStores.scopedStore(id, scopeCities(adminScope(req))))) throw notFound('Store not found');
+  res.json({ messages: await adminStores.listMessages(id, after) });
 });
 
 adminRouter.post('/stores/:id/messages', async (req, res) => {
   const id = parse(uuid, req.params.id);
   const { body } = parse(z.object({ body: z.string().trim().min(1).max(2000) }), req.body);
-  const store = await pool.query(`select s.id from stores s where s.id = $1 and ${CITY('$2')}`, [id, scopeCities(adminScope(req))]);
-  if (!store.rows[0]) throw notFound('Store not found');
-  const { rows } = await pool.query(
-    `insert into store_messages (store_id, sender_role, sender_id, body)
-     values ($1, 'admin', $2, $3)
-     returning id, sender_role as "senderRole", body, created_at as "createdAt"`,
-    [id, currentUser(req).uid, body],
-  );
-  res.status(201).json({ message: rows[0] });
+  if (!(await adminStores.scopedStore(id, scopeCities(adminScope(req))))) throw notFound('Store not found');
+  res.status(201).json({ message: await adminStores.postAdminMessage(db, id, currentUser(req).uid, body) });
 });
 
 // ---------------------------------------------------------------------------------------------
 // One shop's listing: price notices and holds. MRP is not enforced automatically when an admin
 // lowers it; the admin asks the shop to reprice and takes the listing down if it does not.
 
-async function scopedListing(db: Db, storeId: string, productId: string, cities: string[] | null) {
-  const { rows } = await db.query<{
-    store_name: string; city: string; name: string; sku: string; price: string; mrp: string; hold_kind: string | null;
-  }>(
-    `select s.name as store_name, s.city, p.name, p.sku, i.price, p.mrp, i.hold_kind
-       from inventory i join stores s on s.id = i.store_id join products p on p.id = i.product_id
-      where i.store_id = $1 and i.product_id = $2 and ${CITY('$3')}
-      for update of i`,
-    [storeId, productId, cities],
-  );
-  if (!rows[0]) throw notFound('That shop does not list this product');
-  return { ...rows[0], price: Number(rows[0].price), mrp: Number(rows[0].mrp) };
+async function scopedListing(c: pg.PoolClient, storeId: string, productId: string, cities: string[] | null) {
+  const l = await adminStores.lockListing(c, storeId, productId, cities);
+  if (!l) throw notFound('That shop does not list this product');
+  return l;
 }
 
-async function tellStore(db: Db, storeId: string, adminUid: string, body: string) {
-  await db.query(
-    `insert into store_messages (store_id, sender_role, sender_id, body) values ($1, 'admin', $2, $3)`,
-    [storeId, adminUid, body.slice(0, 2000)],
-  );
-}
+const tellStore = (c: pg.PoolClient, storeId: string, adminUid: string, body: string) =>
+  adminStores.postAdminMessage(ormFor(c), storeId, adminUid, body);
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
@@ -302,11 +240,7 @@ adminRouter.post('/stores/:id/inventory/:productId/hold', async (req, res) => {
     const l = await scopedListing(c, storeId, productId, scopeCities(adminScope(req)));
     // A price hold lifts itself when the shop reprices; any other reason waits for an admin.
     const kind = l.price > l.mrp ? 'above_mrp' : 'admin';
-    await c.query(
-      `update inventory set is_listed = false, hold_kind = $3, hold_reason = $4, held_at = now()
-        where store_id = $1 and product_id = $2`,
-      [storeId, productId, kind, body.reason],
-    );
+    await adminStores.setHold(c, storeId, productId, kind, body.reason);
     await tellStore(
       c,
       storeId,
@@ -330,14 +264,10 @@ adminRouter.delete('/stores/:id/inventory/:productId/hold', async (req, res) => 
   const productId = parse(uuid, req.params.productId);
   const result = await withTransaction(async (c) => {
     const l = await scopedListing(c, storeId, productId, scopeCities(adminScope(req)));
-    if (!l.hold_kind) throw conflict(`${l.name} is not on hold`);
+    if (!l.holdKind) throw conflict(`${l.name} is not on hold`);
     // Lifting never puts a price above the MRP back in front of customers.
     const relist = l.price <= l.mrp;
-    await c.query(
-      `update inventory set is_listed = $3, hold_kind = null, hold_reason = null, held_at = null
-        where store_id = $1 and product_id = $2`,
-      [storeId, productId, relist],
-    );
+    await adminStores.liftHold(c, storeId, productId, relist);
     await tellStore(
       c,
       storeId,
@@ -364,27 +294,18 @@ async function decideStore(storeId: string, decision: StoreDecision, note: strin
     suspended: ['approved'],
   };
   return withTransaction(async (c) => {
-    const { rows } = await c.query(
-      `select s.id, s.owner_id, s.status, s.city, s.name from stores s where s.id = $1 and ${CITY('$2')} for update`,
-      [storeId, cities],
-    );
-    const store = rows[0];
+    const store = await adminStores.lockStore(c, storeId, cities);
     if (!store) throw notFound('Store not found');
     if (!allowedFrom[decision].includes(store.status)) throw conflict(`A ${store.status} store cannot be ${decision}`);
 
-    await c.query(
-      `update stores set status = $2::store_status, review_note = $3,
-              is_online = case when $2::store_status = 'approved' then is_online else false end
-        where id = $1`,
-      [storeId, decision, note],
-    );
+    await adminStores.setStoreStatus(c, storeId, decision, note);
 
     // Firebase is updated inside the transaction so a failure rolls the status change back.
     if (decision === 'approved') {
-      await setRoleClaims(store.owner_id, 'vendor', storeId, c);
+      await setRoleClaims(store.ownerId, 'vendor', storeId, c);
     } else if (store.status === 'approved') {
-      await setRoleClaims(store.owner_id, 'customer', null, c);
-      await revokeSessions(store.owner_id);
+      await setRoleClaims(store.ownerId, 'customer', null, c);
+      await revokeSessions(store.ownerId);
     }
 
     // A suspended owner loses the Seller Hub, so nothing still at the shop would ever move. Those
@@ -395,13 +316,7 @@ async function decideStore(storeId: string, decision: StoreDecision, note: strin
     let onTheRoad = 0;
     if (decision === 'suspended') {
       const admin = { role: 'admin' as const, uid: adminUid };
-      const open = await c.query<{ id: string; status: string }>(
-        `select id, status from orders
-          where store_id = $1 and status in ('placed', 'accepted', 'packing', 'ready_for_pickup', 'out_for_delivery')
-          order by id`,
-        [storeId],
-      );
-      for (const order of open.rows) {
+      for (const order of await adminStores.openOrdersOf(c, storeId)) {
         if (order.status === 'out_for_delivery') {
           onTheRoad += 1;
           continue;
@@ -409,27 +324,17 @@ async function decideStore(storeId: string, decision: StoreDecision, note: strin
         await transitionOrder({ orderId: order.id, to: 'cancelled', actor: admin, reason: SUSPEND_REASON }, c);
         cancelledOrders += 1;
       }
-      const jobs = await c.query<{ id: string }>(
-        `select id from fab_jobs
-          where store_id = $1 and status in ('submitted', 'quoted', 'pending_payment', 'in_production', 'ready')
-          order by id`,
-        [storeId],
-      );
-      for (const job of jobs.rows) {
+      for (const job of await adminStores.openJobsOf(c, storeId)) {
         await transitionJob({ jobId: job.id, to: 'cancelled', actor: admin, reason: SUSPEND_REASON }, c);
         cancelledJobs += 1;
       }
-      const roadJobs = await c.query<{ n: number }>(
-        `select count(*)::int as n from fab_jobs where store_id = $1 and status = 'out_for_delivery'`,
-        [storeId],
-      );
-      onTheRoad += roadJobs.rows[0]?.n ?? 0;
+      onTheRoad += await adminStores.jobsOnTheRoad(c, storeId);
     }
     return {
       id: storeId,
       status: decision,
-      city: store.city as string,
-      name: store.name as string,
+      city: store.city,
+      name: store.name,
       cancelledOrders,
       cancelledJobs,
       onTheRoad,

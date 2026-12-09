@@ -70,6 +70,8 @@ export const products = pgTable('products', {
   sku: text('sku').notNull(),
   name: text('name').notNull(),
   categoryId: text('category_id').notNull(),
+  brand: text('brand'),
+  badges: text('badges').array().notNull(),
   imageUrl: text('image_url'),
   mrp: numeric('mrp', { precision: 10, scale: 2, mode: 'number' }).notNull(),
   imageKey: text('image_key'),
