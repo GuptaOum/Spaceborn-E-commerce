@@ -2,7 +2,10 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { currentUser, optionalAuth, requireAuth } from '../auth.js';
 import { cacheGet, cacheSet, catalogGeneration } from '../cache.js';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { db } from '../db/orm.js';
 import { pool } from '../db/pool.js';
+import { categories, orderItems, orders, productReviews, products, users } from '../db/schema.js';
 import { badRequest, notFound, parse } from '../errors.js';
 import { countNearbyStores, NEARBY_CTE, nearbyProduct, searchNearby, withEta } from '../catalog/nearby.js';
 import { pipeImage } from '../catalog/submissions.js';
@@ -22,7 +25,10 @@ catalogRouter.get('/categories', async (_req, res) => {
     res.json(hit);
     return;
   }
-  const { rows } = await pool.query('select id, name, is_visible as "isVisible" from categories order by sort_order, name');
+  const rows = await db
+    .select({ id: categories.id, name: categories.name, isVisible: categories.isVisible })
+    .from(categories)
+    .orderBy(categories.sortOrder, categories.name);
   const body = { categories: rows };
   await cacheSet(key, body, 600);
   res.json(body);
@@ -88,9 +94,12 @@ catalogRouter.get('/catalog/products', async (req, res) => {
 
 catalogRouter.get('/catalog/products/:productId/image', async (req, res) => {
   const productId = parse(uuid, req.params.productId);
-  const { rows } = await pool.query<{ image_key: string | null }>('select image_key from products where id = $1 and is_active', [productId]);
-  if (!rows[0]?.image_key) throw notFound('Image not found');
-  pipeImage(res, { key: rows[0].image_key, stream: await storage.get(rows[0].image_key) }, 'public');
+  const [product] = await db
+    .select({ imageKey: products.imageKey })
+    .from(products)
+    .where(and(eq(products.id, productId), eq(products.isActive, true)));
+  if (!product?.imageKey) throw notFound('Image not found');
+  pipeImage(res, { key: product.imageKey, stream: await storage.get(product.imageKey) }, 'public');
 });
 
 catalogRouter.get('/catalog/products/:productId', async (req, res) => {
@@ -112,19 +121,36 @@ catalogRouter.get('/catalog/products/:productId', async (req, res) => {
 });
 
 async function resolveProductDbId(identifier: string): Promise<{ id: string; sku: string; name: string } | null> {
+  const fields = { id: products.id, sku: products.sku, name: products.name };
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(identifier);
   if (isUuid) {
-    const { rows } = await pool.query<{ id: string; sku: string; name: string }>(
-      `select id, sku, name from products where id = $1 limit 1`,
-      [identifier]
-    );
-    if (rows[0]) return rows[0];
+    const [byId] = await db.select(fields).from(products).where(eq(products.id, identifier)).limit(1);
+    if (byId) return byId;
   }
-  const { rows } = await pool.query<{ id: string; sku: string; name: string }>(
-    `select id, sku, name from products where sku = $1 or lower(sku) = lower($1) limit 1`,
-    [identifier]
-  );
-  return rows[0] ?? null;
+  const [bySku] = await db
+    .select(fields)
+    .from(products)
+    .where(or(eq(products.sku, identifier), eq(sql`lower(${products.sku})`, identifier.toLowerCase())))
+    .limit(1);
+  return bySku ?? null;
+}
+
+/** The customer's most recent delivered order containing this product: only buyers may review it. */
+async function latestDeliveredOrder(product: { id: string; sku: string }, customerId: string) {
+  const [order] = await db
+    .select({ orderNumber: orders.orderNumber })
+    .from(orderItems)
+    .innerJoin(orders, eq(orders.id, orderItems.orderId))
+    .where(
+      and(
+        or(eq(orderItems.productId, product.id), eq(orderItems.sku, product.sku)),
+        eq(orders.customerId, customerId),
+        eq(orders.status, 'delivered'),
+      ),
+    )
+    .orderBy(desc(orders.createdAt))
+    .limit(1);
+  return order ?? null;
 }
 
 catalogRouter.get('/catalog/products/:productId/reviews', optionalAuth, async (req, res) => {
@@ -134,24 +160,20 @@ catalogRouter.get('/catalog/products/:productId/reviews', optionalAuth, async (r
     return res.json({ reviews: [], canReview: false, hasPurchased: false });
   }
 
-  const { rows } = await pool.query<{
-    id: string;
-    rating: number;
-    title: string | null;
-    content: string;
-    createdAt: string;
-    authorName: string;
-    userId: string;
-  }>(
-    `select pr.id, pr.rating, pr.title, pr.content, pr.created_at as "createdAt",
-            coalesce(u.full_name, 'Verified Purchaser') as "authorName",
-            pr.user_id as "userId"
-       from product_reviews pr
-       join users u on u.id = pr.user_id
-      where pr.product_id = $1
-      order by pr.created_at desc`,
-    [resolved.id]
-  );
+  const rows = await db
+    .select({
+      id: productReviews.id,
+      rating: productReviews.rating,
+      title: productReviews.title,
+      content: productReviews.content,
+      createdAt: productReviews.createdAt,
+      authorName: sql<string>`coalesce(${users.fullName}, 'Verified Purchaser')`,
+      userId: productReviews.userId,
+    })
+    .from(productReviews)
+    .innerJoin(users, eq(users.id, productReviews.userId))
+    .where(eq(productReviews.productId, resolved.id))
+    .orderBy(desc(productReviews.createdAt));
 
   let canReview = false;
   let hasPurchased = false;
@@ -159,22 +181,11 @@ catalogRouter.get('/catalog/products/:productId/reviews', optionalAuth, async (r
   let userReview: { rating: number; title: string | null; content: string } | null = null;
 
   if (req.user) {
-    const { rows: orderRows } = await pool.query<{ orderNumber: number; status: string }>(
-      `select o.order_number as "orderNumber", o.status
-         from order_items oi
-         join orders o on o.id = oi.order_id
-        where (oi.product_id = $1 or oi.sku = $2)
-          and o.customer_id = $3
-          and o.status = 'delivered'
-        order by o.created_at desc
-        limit 1`,
-      [resolved.id, resolved.sku, req.user.uid]
-    );
-
-    if (orderRows.length > 0 && orderRows[0]) {
+    const delivered = await latestDeliveredOrder(resolved, req.user.uid);
+    if (delivered) {
       hasPurchased = true;
       canReview = true;
-      eligibleOrderNumber = orderRows[0].orderNumber;
+      eligibleOrderNumber = delivered.orderNumber;
     }
 
     const existing = rows.find((r) => r.userId === req.user?.uid);
@@ -213,31 +224,25 @@ catalogRouter.post('/catalog/products/:productId/reviews', requireAuth, async (r
   );
 
   // STRICT VERIFICATION: ONLY allow rating if the customer has bought and received the item!
-  const { rows: orderRows } = await pool.query<{ orderNumber: number }>(
-    `select o.order_number as "orderNumber"
-       from order_items oi
-       join orders o on o.id = oi.order_id
-      where (oi.product_id = $1 or oi.sku = $2)
-        and o.customer_id = $3
-        and o.status = 'delivered'
-      order by o.created_at desc
-      limit 1`,
-    [resolved.id, resolved.sku, user.uid]
-  );
-
-  if (orderRows.length === 0 || !orderRows[0]) {
+  const delivered = await latestDeliveredOrder(resolved, user.uid);
+  if (!delivered) {
     throw badRequest('You can only rate or review items that have been delivered to you in your order history.');
   }
 
-  await pool.query(
-    `insert into product_reviews (product_id, user_id, rating, title, content)
-     values ($1, $2, $3, $4, $5)
-     on conflict (product_id, user_id) do update
-     set rating = excluded.rating, title = excluded.title, content = excluded.content, updated_at = now()`,
-    [resolved.id, user.uid, body.rating, body.title || null, body.content]
-  );
+  await db
+    .insert(productReviews)
+    .values({ productId: resolved.id, userId: user.uid, rating: body.rating, title: body.title || null, content: body.content })
+    .onConflictDoUpdate({
+      target: [productReviews.productId, productReviews.userId],
+      set: {
+        rating: sql`excluded.rating`,
+        title: sql`excluded.title`,
+        content: sql`excluded.content`,
+        updatedAt: sql`now()`,
+      },
+    });
 
-  res.json({ success: true, orderNumber: orderRows[0].orderNumber });
+  res.json({ success: true, orderNumber: delivered.orderNumber });
 });
 // Cart preview: which store would fulfil these items from this location, and what it costs.
 catalogRouter.post('/catalog/resolve', async (req, res) => {

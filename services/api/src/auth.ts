@@ -2,7 +2,10 @@ import type { NextFunction, Request, Response } from 'express';
 import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth, type Auth } from 'firebase-admin/auth';
 import { config } from './config.js';
+import { eq, sql } from 'drizzle-orm';
+import { ormFor } from './db/orm.js';
 import { pool, type Db } from './db/pool.js';
+import { adminMembers, stores, users } from './db/schema.js';
 import { forbidden, HttpError, unauthorized } from './errors.js';
 import { cityKey } from './lib/city.js';
 import { logger } from './logger.js';
@@ -61,12 +64,12 @@ export const normalizeEmail = (email: string | null | undefined) => (email ?? ''
 export async function loadAdminScope(email: string | null | undefined, db: Db = pool): Promise<AdminScope | null> {
   const lower = normalizeEmail(email);
   if (!lower) return null;
-  const { rows } = await db.query<{ regions: string[] | null; is_owner: boolean }>(
-    'select regions, is_owner from admin_members where email = $1',
-    [lower],
-  );
+  const [member] = await ormFor(db)
+    .select({ regions: adminMembers.regions, isOwner: adminMembers.isOwner })
+    .from(adminMembers)
+    .where(eq(adminMembers.email, lower));
   const breakGlass = DEFAULT_ADMIN_EMAILS.has(lower);
-  if (rows[0]) return { email: lower, regions: rows[0].regions, isOwner: rows[0].is_owner || breakGlass };
+  if (member) return { email: lower, regions: member.regions, isOwner: member.isOwner || breakGlass };
   if (breakGlass) return { email: lower, regions: null, isOwner: true };
   return null;
 }
@@ -83,13 +86,17 @@ async function syncUser(user: AuthUser) {
   const isAdmin = user.emailVerified && (await loadAdminScope(user.email)) !== null;
   const effectiveRole: Role = isAdmin ? 'admin' : user.role === 'admin' ? 'customer' : user.role;
 
-  await pool.query(
-    `insert into users (id, email, full_name, role) values ($1, $2, $3, $4)
-     on conflict (id) do update set email = coalesce(excluded.email, users.email),
-                                    full_name = coalesce(users.full_name, excluded.full_name),
-                                    role = excluded.role`,
-    [user.uid, user.email, user.name, effectiveRole],
-  );
+  await ormFor(pool)
+    .insert(users)
+    .values({ id: user.uid, email: user.email, fullName: user.name, role: effectiveRole })
+    .onConflictDoUpdate({
+      target: users.id,
+      set: {
+        email: sql`coalesce(excluded.email, ${users.email})`,
+        fullName: sql`coalesce(${users.fullName}, excluded.full_name)`,
+        role: sql`excluded.role`,
+      },
+    });
 
   user.role = effectiveRole;
   knownUsers.set(user.uid, Date.now());
@@ -120,18 +127,15 @@ async function resolveUser(header: string | undefined): Promise<AuthUser | null>
     if (emailVerified && (await loadAdminScope(emailLower))) {
       role = 'admin';
     } else {
-      const { rows: dbUsers } = await pool.query<{ role: Role }>(`select role from users where id = $1 limit 1`, [token.uid]);
-      const dbRole = dbUsers[0]?.role ? toRole(dbUsers[0].role) : null;
+      const [dbUser] = await ormFor(pool).select({ role: users.role }).from(users).where(eq(users.id, token.uid)).limit(1);
+      const dbRole = dbUser?.role ? toRole(dbUser.role) : null;
       // A stale users.role = 'admin' (member removed) never grants access.
       if (dbRole && dbRole !== 'admin') role = dbRole;
       else if (role === 'admin') role = 'customer';
     }
 
-    const { rows: storeRows } = await pool.query<{ id: string }>(
-      `select id from stores where owner_id = $1 limit 1`,
-      [token.uid],
-    );
-    const storeId = storeRows[0]?.id || (typeof token.storeId === 'string' ? token.storeId : null);
+    const [store] = await ormFor(pool).select({ id: stores.id }).from(stores).where(eq(stores.ownerId, token.uid)).limit(1);
+    const storeId = store?.id || (typeof token.storeId === 'string' ? token.storeId : null);
 
     return {
       uid: token.uid,
@@ -209,7 +213,7 @@ export const inScope = (scope: AdminScope, city: string | null | undefined) =>
   scope.regions === null || (!!city && scope.regions.map(cityKey).includes(cityKey(city)));
 
 export async function setRoleClaims(uid: string, role: Role, storeId: string | null, db: Db = pool) {
-  await db.query('update users set role = $2 where id = $1', [uid, role]);
+  await ormFor(db).update(users).set({ role }).where(eq(users.id, uid));
   if (!config.AUTH_DEV_BYPASS && config.FIREBASE_SERVICE_ACCOUNT_JSON) {
     try {
       await firebaseAuth.setCustomUserClaims(uid, storeId ? { role, storeId } : { role });

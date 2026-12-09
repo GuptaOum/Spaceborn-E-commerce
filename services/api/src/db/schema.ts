@@ -1,4 +1,4 @@
-import { bigserial, boolean, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 // Typed table definitions for Drizzle. The SQL files in migrations/ stay the source of truth for the
 // schema; tables are added here as each module moves to the query builder.
@@ -46,4 +46,43 @@ export const adminAuditLog = pgTable('admin_audit_log', {
   city: text('city'),
   detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const categories = pgTable('categories', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isVisible: boolean('is_visible').notNull().default(true),
+});
+
+export const products = pgTable('products', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sku: text('sku').notNull(),
+  name: text('name').notNull(),
+  imageKey: text('image_key'),
+  isActive: boolean('is_active').notNull().default(true),
+});
+
+export const productReviews = pgTable('product_reviews', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  productId: uuid('product_id').notNull(),
+  userId: text('user_id').notNull(),
+  rating: integer('rating').notNull(),
+  title: text('title'),
+  content: text('content').notNull(),
+  ...timestamps,
+});
+
+export const orders = pgTable('orders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orderNumber: bigint('order_number', { mode: 'number' }).notNull(),
+  customerId: text('customer_id').notNull(),
+  status: text('status').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const orderItems = pgTable('order_items', {
+  orderId: uuid('order_id').notNull(),
+  productId: uuid('product_id').notNull(),
+  sku: text('sku').notNull(),
 });
