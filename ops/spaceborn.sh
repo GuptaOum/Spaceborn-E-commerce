@@ -88,19 +88,16 @@ bastion_id() {
 one_off_task() {
   local label="$1" env_pair="$2"
   shift 2
-  local cmd="" env="" arg file arn exit_code
+  local cmd="" env="" arg overrides arn exit_code
   for arg in "$@"; do cmd+="${cmd:+,}\"$(json_escape "$arg")\""; done
   if [[ -n "$env_pair" ]]; then
     env="{\"name\":\"$(json_escape "${env_pair%%=*}")\",\"value\":\"$(json_escape "${env_pair#*=}")\"}"
   fi
-  file="$(mktemp)"
-  printf '{"containerOverrides":[{"name":"migrate","command":[%s],"environment":[%s]}]}' "$cmd" "$env" >"$file"
+  # Passed inline rather than as file://: the Windows AWS CLI cannot read Git Bash's /tmp paths.
+  overrides="$(printf '{"containerOverrides":[{"name":"migrate","command":[%s],"environment":[%s]}]}' "$cmd" "$env")"
 
   info "$label ..."
-  arn="$(aws_ ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
-    --task-definition "$CLUSTER-migrate" --network-configuration "$(network_configuration)" \
-    --overrides "file://$file" --query 'tasks[0].taskArn' --output text)"
-  rm -f "$file"
+  arn="$(aws_ ecs run-task --cluster "$CLUSTER" --launch-type FARGATE     --task-definition "$CLUSTER-migrate" --network-configuration "$(network_configuration)"     --overrides "$overrides" --query 'tasks[0].taskArn' --output text)"
   aws_ ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$arn"
   exit_code="$(aws_ ecs describe-tasks --cluster "$CLUSTER" --tasks "$arn" --query 'tasks[0].containers[0].exitCode' --output text)"
   [[ "$exit_code" == "0" ]] || die "$label failed (exit $exit_code). Logs: aws logs tail /ecs/$CLUSTER/migrate --region $REGION"

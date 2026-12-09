@@ -172,8 +172,8 @@ variable "alert_email" {
 
 variable "msk_kafka_version" {
   type        = string
-  description = "Amazon MSK Kafka version. kafkajs speaks the 3.x protocol."
-  default     = "3.6.0"
+  description = "Amazon MSK Kafka version. MSK only offers 3.8+ on standard brokers; kafkajs works with 3.x (4.x drops the old protocol versions it uses)."
+  default     = "3.9.x"
 }
 
 variable "msk_instance_type" {
@@ -194,4 +194,10 @@ variable "firebase_web_api_key" {
 variable "firebase_web_app_id" {
   type        = string
   description = "Firebase web app ID, from the Firebase console project settings."
+}
+
+variable "route53_zone_name" {
+  type        = string
+  description = "Route 53 hosted zone for domain_name in this account. Set it to have Terraform create the site's DNS records; leave empty to add them at your registrar from the dns_records output."
+  default     = ""
 }
