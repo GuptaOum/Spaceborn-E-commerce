@@ -100,3 +100,7 @@ output "db_tunnel_command" {
 output "migrate_command" {
   value = "aws ecs run-task --profile ${var.aws_profile} --region ${var.aws_region} --cluster ${aws_ecs_cluster.main.name} --launch-type FARGATE --task-definition ${aws_ecs_task_definition.migrate.family} --network-configuration 'awsvpcConfiguration={subnets=[${join(",", aws_subnet.app[*].id)}],securityGroups=[${aws_security_group.api.id}],assignPublicIp=DISABLED}'"
 }
+
+output "build_bucket" {
+  value = aws_s3_bucket.build.bucket
+}

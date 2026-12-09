@@ -12,8 +12,10 @@ terraform {
     }
   }
 
+  # The bucket is per AWS account (spaceborn-tfstate-<account id>), so it is supplied at init:
+  #   terraform init -backend-config="bucket=spaceborn-tfstate-<account id>"
+  # ops/spaceborn.sh does this, and `ops/spaceborn.sh bootstrap` creates the bucket.
   backend "s3" {
-    bucket       = "spaceborn-tfstate-758530010955"
     key          = "spaceborn/prod/terraform.tfstate"
     region       = "ap-south-1"
     encrypt      = true

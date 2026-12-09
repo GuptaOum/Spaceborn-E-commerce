@@ -185,3 +185,13 @@ variable "msk_volume_gb" {
   type    = number
   default = 20
 }
+
+variable "firebase_web_api_key" {
+  type        = string
+  description = "Firebase web API key. Public (it ships in the browser bundle); identifies the project, grants nothing."
+}
+
+variable "firebase_web_app_id" {
+  type        = string
+  description = "Firebase web app ID, from the Firebase console project settings."
+}

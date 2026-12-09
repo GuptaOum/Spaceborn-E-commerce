@@ -141,7 +141,7 @@ Spaceborn-E-commerce/
 ├── packages/
 │   └── web-core/             # Shared TypeScript types, API clients, and UI design primitives
 ├── ops/
-│   └── spaceborn.ps1         # Unified operational CLI (build, test, deploy, migrate)
+│   └── spaceborn.sh         # Unified operational CLI (build, test, deploy, migrate)
 ├── terraform/                # Production AWS Infrastructure-as-Code (ap-south-1)
 └── docs/
     └── architecture.svg      # Official AWS Architecture Diagram

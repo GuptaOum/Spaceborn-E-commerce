@@ -80,13 +80,13 @@ The platform operates as a monorepo (npm workspaces) with 3 client-facing fronte
   - Builds all container images in the AWS cloud without consuming local developer CPU or memory.
 
 ### 2.4 Infrastructure Lifecycle Scripts
-- **`ops/spaceborn.ps1 deploy`**: Cloud-packages source, triggers CodeBuild, updates task definitions, and performs zero-downtime rolling ECS container deployments.
-- **`ops/spaceborn.ps1 tunnel -Target admin`**: Automatically boots the Bastion EC2 host and forwards `http://localhost:8080` to the private Admin ALB.
-- **`ops/spaceborn.ps1 stop`**: Scales ECS tasks to 0 and stops RDS and Bastion to pause compute costs.
-- **`down.sh` & `down.ps1`**: 1-click total infrastructure wipe via `terraform destroy -auto-approve`, deleting all 98 AWS cloud resources down to $0.00. The two CloudFront distributions are released from state first and re-adopted by `up`, so the public URLs never change.
+- **`ops/spaceborn.sh deploy`**: Cloud-packages source, triggers CodeBuild, updates task definitions, and performs zero-downtime rolling ECS container deployments.
+- **`ops/spaceborn.sh tunnel admin`**: Automatically boots the Bastion EC2 host and forwards `http://localhost:8080` to the private Admin ALB.
+- **`ops/spaceborn.sh stop`**: Scales ECS tasks to 0 and stops RDS and Bastion to pause compute costs.
+- **`down.sh`**: 1-click total infrastructure wipe via `terraform destroy -auto-approve`, deleting all 98 AWS cloud resources down to $0.00. The two CloudFront distributions are released from state first and re-adopted by `up`, so the public URLs never change.
 
 ### 2.5 Pre-deploy Quality Gate
-Run these before `ops/spaceborn.ps1 deploy`; every production bug found so far would have been caught by one of them:
+Run these before `ops/spaceborn.sh deploy`; every production bug found so far would have been caught by one of them:
 1. `npm run typecheck` (all workspaces).
 2. API integration tests against Docker Postgres with pgvector (the embedded test Postgres cannot load `vector`):
    `docker run -d --name spaceborn-testpg -e POSTGRES_USER=spaceborn -e POSTGRES_PASSWORD=spaceborn -p 54329:5432 pgvector/pgvector:pg16`
@@ -178,11 +178,10 @@ Spaceborn uses **Firebase Authentication** on the client side for identity verif
 - **Access Point (Air-Gapped & Tunnel Protected):**
   - Production: `http://localhost:8080` *(via AWS SSM Bastion Port-Forwarding Tunnel)*
   - Local Dev: `http://localhost:3002`
-- **How to Connect (Windows):**
-  1. Open PowerShell:
-     ```powershell
-     cd D:\spacebornecomm\Spaceborn-E-commerce
-     .\ops\spaceborn.ps1 tunnel -Target admin
+- **How to Connect:**
+  1. From the repo root in a bash shell (Git Bash on Windows):
+     ```bash
+     ops/spaceborn.sh tunnel admin
      ```
   2. The script boots the Bastion EC2 host if stopped and forwards `http://localhost:8080` directly to the private Internal Admin ALB.
   3. Open your browser to `http://localhost:8080`.

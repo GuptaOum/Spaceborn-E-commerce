@@ -117,7 +117,7 @@ The entire AWS production infrastructure is codified with **Terraform** in the `
 ### 4.1 Check Pre-Configured Terraform Variables
 Check `terraform/terraform.tfvars`:
 ```hcl
-aws_account_id      = "758530010955"
+aws_account_id      = "<your 12-digit AWS account id>"
 aws_profile         = "default"
 firebase_project_id = "spaceborn-ecommerce-app"
 domain_name         = "spaceborn.local"
@@ -135,9 +135,9 @@ If the infrastructure is currently destroyed and you want to deploy it again:
    terraform apply -auto-approve
    ```
 2. **Option B — Full Cloud Build & Rolling Deploy**:
-   From repository root in PowerShell:
-   ```powershell
-   .\ops\spaceborn.ps1 deploy
+   From the repository root in a bash shell (Git Bash on Windows):
+   ```bash
+   ops/spaceborn.sh deploy
    ```
    *This packages the repo, triggers AWS CodeBuild in the cloud to compile the 4 Docker container images, updates ECS task definitions, runs DB migrations, and rolls all ECS services without consuming local CPU.*
 
@@ -148,9 +148,9 @@ If the infrastructure is currently destroyed and you want to deploy it again:
 Because the Admin Panel is private and not exposed to the public internet, you access it via an encrypted SSM tunnel:
 
 ### Step 1: Launch the Tunnel
-Open PowerShell in the repo root:
-```powershell
-.\ops\spaceborn.ps1 tunnel -Target admin
+From the repo root in a bash shell (Git Bash on Windows):
+```bash
+ops/spaceborn.sh tunnel admin
 ```
 - The script automatically checks if the EC2 Bastion host is running.
 - If stopped, it automatically starts it, waits for the SSM agent to connect, and binds `http://localhost:8080` to the private Internal Admin Load Balancer.
@@ -182,24 +182,19 @@ http://localhost:8080
 
 ### 7.1 Pause (Save Money Without Destroying)
 To stop paying for compute while keeping your database and configs intact:
-```powershell
-.\ops\spaceborn.ps1 stop
+```bash
+ops/spaceborn.sh stop
 ```
 *(Scales ECS tasks to 0, stops RDS instance, stops Bastion host).*
 
 ### 7.2 Resume (Unpark)
-```powershell
-.\ops\spaceborn.ps1 start
+```bash
+ops/spaceborn.sh start
 ```
 
 ### 7.3 Total Teardown (Delete Everything Down to $0)
 If you want to wipe all 98 AWS resources completely:
-- On **Windows (PowerShell)**:
-  ```powershell
-  .\down.ps1
-  ```
-- On **Linux / macOS (Bash)**:
-  ```bash
-  ./down.sh
-  ```
+```bash
+./down.sh
+```
 This executes `terraform destroy -auto-approve` and deletes the VPC, ALBs, CloudFront, ECS, RDS, S3 bucket, and all associated security groups.

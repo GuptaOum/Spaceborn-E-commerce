@@ -1,2 +1,5 @@
 # GitHub language stats: report migrations as plain SQL
 *.sql linguist-language=SQL
+
+# Shell scripts must keep LF line endings, or bash fails on Windows checkouts
+*.sh text eol=lf

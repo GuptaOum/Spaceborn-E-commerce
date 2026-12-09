@@ -32,10 +32,10 @@ Welcome to the **Spaceborn Documentation Hub**. This directory contains the comp
 | **Install Dependencies** | `npm install` |
 | **Run Locally** | `npm run dev` *(Storefront: 3000, Vendor: 3001, Admin: 3002, API: 4000)* |
 | **Verify Code** | `npm run typecheck` |
-| **Admin SSM Tunnel** | `powershell -File .\ops\spaceborn.ps1 tunnel -Target admin` |
-| **Deploy to AWS** | `powershell -File .\ops\spaceborn.ps1 deploy` |
-| **Pause AWS Services** | `powershell -File .\ops\spaceborn.ps1 stop` |
-| **Total Cloud Teardown** | `powershell -File .\down.ps1` *(or `./down.sh` on Linux/macOS)* |
+| **Admin SSM Tunnel** | `ops/spaceborn.sh tunnel admin` |
+| **Deploy to AWS** | `ops/spaceborn.sh deploy` |
+| **Pause AWS Services** | `ops/spaceborn.sh stop` |
+| **Total Cloud Teardown** | `./down.sh` |
 
 ---
 

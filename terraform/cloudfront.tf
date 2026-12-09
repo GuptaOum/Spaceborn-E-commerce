@@ -1,8 +1,8 @@
 # CDN in front of the public load balancer. Three jobs:
 #   1. Cache Next.js build assets at the edge so a task never serves the same chunk twice.
 #   2. Give the storefront and vendor hub HTTPS on *.cloudfront.net names, before a real domain exists.
-#   3. Keep those names stable. down.ps1 / `spaceborn.ps1 destroy` detach both distributions from
-#      state instead of deleting them, and `spaceborn.ps1 up` re-imports them by `comment`, so the
+#   3. Keep those names stable. down.sh / `ops/spaceborn.sh destroy` detach both distributions from
+#      state instead of deleting them, and `ops/spaceborn.sh up` re-imports them by `comment`, so the
 #      URLs (and the Firebase authorized domains) survive a full teardown. Idle distributions cost $0.
 # The vendor hub is a separate app at the same root path, so it gets its own distribution rather
 # than a path behaviour on the storefront one.

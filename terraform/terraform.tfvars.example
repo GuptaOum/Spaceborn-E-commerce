@@ -8,7 +8,9 @@ aws_account_id = "000000000000" # REPLACE: your 12-digit AWS account ID
 aws_region     = "ap-south-1"
 environment    = "prod"
 
-firebase_project_id = "REPLACE_WITH_FIREBASE_PROJECT_ID"
+firebase_project_id  = "REPLACE_WITH_FIREBASE_PROJECT_ID"
+firebase_web_api_key = "REPLACE_WITH_FIREBASE_WEB_API_KEY" # public value from Firebase project settings
+firebase_web_app_id  = "REPLACE_WITH_FIREBASE_WEB_APP_ID"
 
 domain_name                = "spaceborn.in"
 acm_certificate_arn        = "" # REPLACE: arn:aws:acm:ap-south-1:<account>:certificate/<id> covering spaceborn.in and *.spaceborn.in (load balancer)

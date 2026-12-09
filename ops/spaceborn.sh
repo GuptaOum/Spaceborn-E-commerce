@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+# Day-to-day operations for the Spaceborn AWS environment.
+#
+# Usage: ops/spaceborn.sh <command> [argument]
+#
+#   bootstrap          Create the Terraform state bucket in the current AWS account (run once per account).
+#   up                 Bring a destroyed stack back: re-attach the kept CloudFront distributions (same
+#                      URLs as before), terraform apply, build and deploy, then load the demo data.
+#   stop               Scale every ECS service to 0, stop RDS and the bastion. The VPC, NAT gateway,
+#                      load balancers, MSK and Redis keep running (and billing).
+#   start              Start RDS and the bastion, scale the services back up.
+#   deploy [tag]       Package the committed code, build the images on CodeBuild, apply Terraform with
+#                      the new tag, run migrations, then roll the services. Tag defaults to git-<sha>.
+#   migrate            Run database migrations only.
+#   seed               Load demo categories, products and three demo stores.
+#   grant-admin EMAIL  Give an account admin access.
+#   status             Show task counts, the database state and the public URLs.
+#   destroy            terraform destroy, keeping the state bucket, ECR images and the two CloudFront
+#                      distributions (so the storefront and vendor URLs never change).
+#   tunnel [admin|db]  Port-forward the admin panel (8080) or Postgres (5433) over SSM.
+#
+# AWS credentials come from AWS_PROFILE, defaulting to aws_profile in terraform/terraform.tfvars.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TF_DIR="$ROOT/terraform"
+REGION="${AWS_REGION:-ap-south-1}"
+CLUSTER="spaceborn-prod"
+DB_INSTANCE="spaceborn-prod-db"
+BUILD_PROJECT="spaceborn-build"
+# name:desired-count when running. Every service is listed so `stop` really stops all compute.
+SERVICES="api:2 worker:1 consumer:1 copilot:1 cad-worker:1 storefront:2 vendor-hub:1 admin-panel:1"
+
+# The Session Manager plugin installs outside PATH on Windows.
+SSM_BIN="/c/Program Files/Amazon/SessionManagerPlugin/bin"
+[[ -d "$SSM_BIN" && ":$PATH:" != *":$SSM_BIN:"* ]] && PATH="$SSM_BIN:$PATH"
+
+if [[ -z "${AWS_PROFILE:-}" && -f "$TF_DIR/terraform.tfvars" ]]; then
+  AWS_PROFILE="$(sed -nE 's/^[[:space:]]*aws_profile[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$TF_DIR/terraform.tfvars" | head -n1)"
+  [[ -n "$AWS_PROFILE" ]] && export AWS_PROFILE
+fi
+
+info() { printf '\033[36m%s\033[0m\n' "$*"; }
+ok() { printf '\033[32m%s\033[0m\n' "$*"; }
+warn() { printf '\033[33m%s\033[0m\n' "$*"; }
+die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
+
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+aws_() { aws --region "$REGION" "$@"; }
+tf() { terraform -chdir="$TF_DIR" "$@"; }
+tf_output() { tf output -raw "$1" 2>/dev/null || true; }
+
+account_id() { aws_ sts get-caller-identity --query Account --output text; }
+state_bucket() { echo "spaceborn-tfstate-$(account_id)"; }
+
+# The backend bucket is per account, so it is passed at init time instead of being hard-coded.
+tf_init() {
+  tf init -input=false -reconfigure -backend-config="bucket=$(state_bucket)" >/dev/null
+}
+
+# shellcheck source=cloudfront-keep.sh
+source "$ROOT/ops/cloudfront-keep.sh"
+
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  printf '%s' "$s"
+}
+
+network_configuration() {
+  local subnets sg
+  subnets="$(aws_ ec2 describe-subnets --filters 'Name=tag:Tier,Values=app' --query 'Subnets[].SubnetId' --output text | tr -s '[:space:]' ',')"
+  subnets="${subnets%,}"
+  sg="$(aws_ ec2 describe-security-groups --filters "Name=group-name,Values=$CLUSTER-api" --query 'SecurityGroups[0].GroupId' --output text)"
+  echo "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=DISABLED}"
+}
+
+bastion_id() {
+  aws_ ec2 describe-instances \
+    --filters "Name=tag:Name,Values=$CLUSTER-bastion" 'Name=instance-state-name,Values=pending,running,stopping,stopped' \
+    --query 'sort_by(Reservations[].Instances[], &LaunchTime)[-1].InstanceId' --output text
+}
+
+# Runs a one-off task on the API image and waits for it to exit.
+# Usage: one_off_task "<label>" "<KEY=VALUE env, or empty>" command args...
+one_off_task() {
+  local label="$1" env_pair="$2"
+  shift 2
+  local cmd="" env="" arg file arn exit_code
+  for arg in "$@"; do cmd+="${cmd:+,}\"$(json_escape "$arg")\""; done
+  if [[ -n "$env_pair" ]]; then
+    env="{\"name\":\"$(json_escape "${env_pair%%=*}")\",\"value\":\"$(json_escape "${env_pair#*=}")\"}"
+  fi
+  file="$(mktemp)"
+  printf '{"containerOverrides":[{"name":"migrate","command":[%s],"environment":[%s]}]}' "$cmd" "$env" >"$file"
+
+  info "$label ..."
+  arn="$(aws_ ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
+    --task-definition "$CLUSTER-migrate" --network-configuration "$(network_configuration)" \
+    --overrides "file://$file" --query 'tasks[0].taskArn' --output text)"
+  rm -f "$file"
+  aws_ ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$arn"
+  exit_code="$(aws_ ecs describe-tasks --cluster "$CLUSTER" --tasks "$arn" --query 'tasks[0].containers[0].exitCode' --output text)"
+  [[ "$exit_code" == "0" ]] || die "$label failed (exit $exit_code). Logs: aws logs tail /ecs/$CLUSTER/migrate --region $REGION"
+  ok "$label done."
+}
+
+scale_services() {
+  local mode="$1" entry name count
+  for entry in $SERVICES; do
+    name="${entry%%:*}"
+    count=0
+    [[ "$mode" == "up" ]] && count="${entry##*:}"
+    aws_ ecs update-service --cluster "$CLUSTER" --service "$name" --desired-count "$count" \
+      --query 'service.serviceName' --output text >/dev/null
+    echo "  $name -> $count"
+  done
+}
+
+open_url() {
+  if command -v xdg-open >/dev/null; then xdg-open "$1"
+  elif command -v open >/dev/null; then open "$1"
+  elif command -v cmd.exe >/dev/null; then cmd.exe /c start "" "$1"
+  fi
+}
+
+cmd_bootstrap() {
+  local bucket
+  bucket="$(state_bucket)"
+  if aws_ s3api head-bucket --bucket "$bucket" 2>/dev/null; then
+    ok "State bucket $bucket already exists."
+    return
+  fi
+  info "Creating Terraform state bucket $bucket"
+  aws_ s3api create-bucket --bucket "$bucket" --create-bucket-configuration "LocationConstraint=$REGION" >/dev/null
+  aws_ s3api put-bucket-versioning --bucket "$bucket" --versioning-configuration Status=Enabled
+  aws_ s3api put-bucket-encryption --bucket "$bucket" \
+    --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+  aws_ s3api put-public-access-block --bucket "$bucket" \
+    --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+  ok "Created $bucket (versioned, encrypted, private)."
+}
+
+cmd_up() {
+  tf_init
+  info "Re-attaching the kept CloudFront distributions"
+  adopt_cloudfront
+  info "Creating the stack (MSK takes 20-30 minutes, RDS about 10)"
+  tf apply -auto-approve -input=false
+  cmd_deploy ""
+  cmd_seed
+  echo
+  ok "Storefront: $(tf_output storefront_url)"
+  ok "Vendor hub: $(tf_output vendor_url)"
+}
+
+cmd_stop() {
+  info "Scaling services to zero"
+  scale_services down
+  info "Stopping RDS (AWS restarts it automatically after 7 days)"
+  aws_ rds stop-db-instance --db-instance-identifier "$DB_INSTANCE" --query 'DBInstance.DBInstanceStatus' --output text >/dev/null 2>&1 ||
+    warn "  RDS already stopped or stopping"
+  local bastion
+  bastion="$(bastion_id)"
+  if [[ -n "$bastion" && "$bastion" != "None" ]]; then
+    aws_ ec2 stop-instances --instance-ids "$bastion" >/dev/null
+    echo "  bastion $bastion stopping"
+  fi
+  echo
+  warn "Parked. The NAT gateway, load balancers, MSK and Redis cannot be paused and keep billing."
+  warn "Run 'ops/spaceborn.sh destroy' to stop paying for those too."
+}
+
+cmd_start() {
+  info "Starting RDS"
+  aws_ rds start-db-instance --db-instance-identifier "$DB_INSTANCE" --query 'DBInstance.DBInstanceStatus' --output text >/dev/null 2>&1 ||
+    warn "  RDS already available"
+  local bastion
+  bastion="$(bastion_id)"
+  [[ -n "$bastion" && "$bastion" != "None" ]] && aws_ ec2 start-instances --instance-ids "$bastion" >/dev/null
+  info "Waiting for the database to accept connections"
+  aws_ rds wait db-instance-available --db-instance-identifier "$DB_INSTANCE"
+  info "Scaling services up"
+  scale_services up
+  echo
+  ok "Storefront: http://$(tf_output public_url)"
+}
+
+cmd_deploy() {
+  local tag="${1:-}" zip build_bucket vendor_url build_id status stream entry
+  [[ -n "$tag" ]] || tag="git-$(git -C "$ROOT" rev-parse --short HEAD)"
+  if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then
+    warn "Uncommitted changes are not deployed: the build uses the last commit only."
+  fi
+  build_bucket="spaceborn-build-$(account_id)"
+
+  info "Packaging the last commit"
+  zip="$(mktemp -u).zip"
+  git -C "$ROOT" archive --format=zip -o "$zip" HEAD
+  aws_ s3 cp "$zip" "s3://$build_bucket/src.zip" --only-show-errors
+  rm -f "$zip"
+
+  # The vendor hub URL is inlined into the storefront at build time.
+  vendor_url="$(tf_output vendor_url)"
+  info "Building images on CodeBuild as $tag (vendor hub: $vendor_url)"
+  build_id="$(aws_ codebuild start-build --project-name "$BUILD_PROJECT" \
+    --environment-variables-override "name=IMAGE_TAG,value=$tag,type=PLAINTEXT" "name=NEXT_PUBLIC_VENDOR_HUB_URL,value=$vendor_url,type=PLAINTEXT" \
+    --query 'build.id' --output text)"
+  while :; do
+    sleep 20
+    status="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].buildStatus' --output text)"
+    echo "  $status"
+    [[ "$status" == "IN_PROGRESS" ]] || break
+  done
+  if [[ "$status" != "SUCCEEDED" ]]; then
+    stream="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].logs.streamName' --output text)"
+    die "Build $status. Logs: aws logs tail /aws/codebuild/$BUILD_PROJECT --log-stream-names $stream --region $REGION"
+  fi
+
+  info "Pointing the task definitions at $tag"
+  tf_init
+  adopt_cloudfront
+  tf apply -auto-approve -input=false -var "image_tag=$tag"
+
+  one_off_task "Running migrations" "" node dist/db/migrate.js
+
+  info "Rolling the services"
+  for entry in $SERVICES; do
+    aws_ ecs update-service --cluster "$CLUSTER" --service "${entry%%:*}" --force-new-deployment \
+      --query 'service.serviceName' --output text >/dev/null
+    echo "  ${entry%%:*}"
+  done
+  echo
+  ok "Deployed $tag. Storefront: http://$(tf_output public_url)"
+}
+
+cmd_migrate() { one_off_task "Running migrations" "" node dist/db/migrate.js; }
+
+cmd_seed() { one_off_task "Seeding demo data" "FORCE_SEED=true" node dist/db/seed.js; }
+
+cmd_grant_admin() {
+  [[ -n "${1:-}" ]] || die "Usage: ops/spaceborn.sh grant-admin user@example.com"
+  one_off_task "Granting admin role to $1" "" node dist/scripts/grant-admin.js "$1"
+}
+
+cmd_status() {
+  local names=() entry
+  for entry in $SERVICES; do names+=("${entry%%:*}"); done
+  aws_ ecs describe-services --cluster "$CLUSTER" --services "${names[@]}" \
+    --query 'services[].{name:serviceName,desired:desiredCount,running:runningCount}' --output table
+  echo "database  : $(aws_ rds describe-db-instances --db-instance-identifier "$DB_INSTANCE" --query 'DBInstances[0].DBInstanceStatus' --output text)"
+  echo "storefront: http://$(tf_output public_url)"
+  echo "vendor    : $(tf_output vendor_url)"
+  echo "admin     : $(tf_output admin_internal_url) (SSM tunnel only)"
+}
+
+cmd_destroy() {
+  printf '\033[31m%s\033[0m\n' "This deletes the VPC, load balancers, NAT gateway, RDS, MSK, Redis and all ECS services."
+  warn "The Terraform state bucket, the ECR images and the two CloudFront distributions are kept."
+  local answer
+  read -r -p "Type the word destroy to continue: " answer
+  [[ "$answer" == "destroy" ]] || { echo "Cancelled."; return; }
+  tf_init
+  release_cloudfront
+  tf destroy -auto-approve -input=false
+}
+
+cmd_tunnel() {
+  local target="${1:-admin}" bastion state host remote_port local_port
+  [[ "$target" == "admin" || "$target" == "db" ]] || die "Usage: ops/spaceborn.sh tunnel [admin|db]"
+  bastion="$(bastion_id)"
+  [[ -n "$bastion" && "$bastion" != "None" ]] || die "No bastion instance found."
+
+  state="$(aws_ ec2 describe-instances --instance-ids "$bastion" --query 'Reservations[0].Instances[0].State.Name' --output text)"
+  if [[ "$state" != "running" ]]; then
+    warn "Bastion $bastion is $state. Starting it..."
+    aws_ ec2 start-instances --instance-ids "$bastion" >/dev/null
+    aws_ ec2 wait instance-running --instance-ids "$bastion"
+    info "Waiting for the SSM agent to connect..."
+    sleep 25
+  fi
+
+  if [[ "$target" == "admin" ]]; then
+    host="$(tf_output admin_internal_url)"; remote_port=80; local_port=8080
+    ok "Admin panel will be at http://localhost:$local_port (Ctrl+C closes the tunnel)"
+    (sleep 6 && open_url "http://localhost:$local_port") >/dev/null 2>&1 &
+  else
+    host="$(tf_output db_endpoint)"; remote_port=5432; local_port=5433
+    ok "Postgres will be at localhost:$local_port"
+    warn "Credentials: aws secretsmanager get-secret-value --secret-id \$(terraform -chdir=terraform output -raw db_master_secret_arn)"
+  fi
+
+  aws_ ssm start-session --target "$bastion" \
+    --document-name AWS-StartPortForwardingSessionToRemoteHost \
+    --parameters "host=$host,portNumber=$remote_port,localPortNumber=$local_port"
+}
+
+case "${1:-}" in
+  bootstrap) cmd_bootstrap ;;
+  up) cmd_up ;;
+  stop) cmd_stop ;;
+  start) cmd_start ;;
+  deploy) cmd_deploy "${2:-}" ;;
+  migrate) cmd_migrate ;;
+  seed) cmd_seed ;;
+  grant-admin) cmd_grant_admin "${2:-}" ;;
+  status) cmd_status ;;
+  destroy) cmd_destroy ;;
+  tunnel) cmd_tunnel "${2:-admin}" ;;
+  -h | --help | help) usage 0 ;;
+  *) usage 1 ;;
+esac

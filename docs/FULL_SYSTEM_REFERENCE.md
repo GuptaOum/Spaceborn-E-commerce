@@ -36,10 +36,9 @@ Spaceborn-E-commerce/
 ├── packages/
 │   └── web-core/              # Shared React components, Firebase Auth, API client
 ├── terraform/                 # Production AWS IaC (VPC, ECS, RDS, CloudFront, ALB)
-├── ops/                       # Operational PowerShell & orchestration scripts
+├── ops/                       # Bash operations CLI (deploy, stop/start, tunnel, destroy)
 ├── docs/                      # Architecture, onboarding, and reference documentation
-├── down.sh                    # 1-click Linux/macOS infrastructure wipe
-└── down.ps1                   # 1-click Windows infrastructure wipe
+└── down.sh                    # 1-click infrastructure wipe
 ```
 
 ---
@@ -204,30 +203,25 @@ The catalog uses **PostgreSQL Full-Text Search (FTS)** combined with semantic ve
 ## 7. Operations & Playbook Cheat Sheet
 
 ### 7.1 Deployment & Rolling Updates
-```powershell
-# In PowerShell:
-.\ops\spaceborn.ps1 deploy
+```bash
+ops/spaceborn.sh deploy
 ```
 Packages source, uploads to S3, triggers AWS CodeBuild in the cloud, updates task definitions, runs migrations, and executes zero-downtime rolling service updates.
 
 ### 7.2 Connecting to Admin
-```powershell
-.\ops\spaceborn.ps1 tunnel -Target admin
+```bash
+ops/spaceborn.sh tunnel admin
 # Then open: http://localhost:8080
 ```
 
 ### 7.3 Pausing (Cost Optimization)
-```powershell
-.\ops\spaceborn.ps1 stop
+```bash
+ops/spaceborn.sh stop
 ```
 Scales ECS tasks to 0 and stops RDS and Bastion.
 
 ### 7.4 Total Teardown ($0.00 Cost)
-```powershell
-# On Windows:
-.\down.ps1
-
-# On Linux/macOS:
+```bash
 ./down.sh
 ```
 Executes `terraform destroy -auto-approve` and deletes all 98 cloud resources.
@@ -238,7 +232,7 @@ Executes `terraform destroy -auto-approve` and deletes all 98 cloud resources.
 
 1. **Bastion SSM `TargetNotConnected`:**
    - Cause: Bastion host was shut down and its IAM instance profile was detached.
-   - Solution: Attached `spaceborn-dev-bastion` IAM profile, resized to `t4g.micro`, and configured `ops/spaceborn.ps1 tunnel` to auto-detect and auto-boot the instance.
+   - Solution: Attached `spaceborn-dev-bastion` IAM profile, resized to `t4g.micro`, and configured `ops/spaceborn.sh tunnel` to auto-detect and auto-boot the instance.
 2. **`grant-admin` Exit Code 1:**
    - Cause: `firebaseAuth.getUserByEmail()` crashed because `FIREBASE_SERVICE_ACCOUNT_JSON` was not in Secrets Manager.
    - Solution: Decoupled role resolution from Firebase server keys by writing directly to PostgreSQL and supporting `DEFAULT_ADMIN_EMAILS` from environment configuration.
