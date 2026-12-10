@@ -224,12 +224,14 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <p>All AWS infrastructure is Terraform in <code>terraform/</code>; one script drives it.</p>
 <pre>bash ops/spaceborn.sh up                 # build images, create everything, migrate, seed catalog and demo orders
 bash ops/spaceborn.sh deploy             # roll out new images
-bash ops/spaceborn.sh test               # run the API tests on CodeBuild against real Postgres
+bash ops/spaceborn.sh test               # run the API tests on CodeBuild (CI runs them on every push too)
 bash ops/spaceborn.sh demo-orders EMAIL  # give your own account an order history for personal shelves
 bash ops/spaceborn.sh demo-check         # probe the live stack, then print the click-through checklist
 bash ops/spaceborn.sh loadtest           # k6 from CodeBuild: latency, errors, how far the API scaled
 bash ops/spaceborn.sh tunnel             # open the admin panel through SSM
 bash down.sh                    # tear everything down except the image repositories</pre>
+<p><strong>Testing without AWS.</strong> GitHub Actions runs all 146 API tests against real Postgres with pgvector on every push, then builds every app, so the code is proven between demos while the stack stays down to save cost.</p>
+<p><strong>How long it takes.</strong> About 45&ndash;60 minutes for <code>up</code>: Terraform 25&ndash;35 (mostly the three MSK brokers; RDS Multi-AZ and RDS Proxy finish inside that), building and rolling out images 15&ndash;20, then migrations and seeds. A full demo session with tests, click-through, the load test and teardown is about 2&ndash;2.5 hours. The dashboard, alarms and load-test numbers can only be shown during such a run.</p>
 <p><strong>Demo data.</strong> The seed places 120 delivered orders for 24 demo shoppers who follow a few buying habits (boards with sensors, motors with power), so recommendations show real &ldquo;bought together&rdquo; patterns on a fresh stack. Orders feed the recommender directly, never through Kafka, so nothing is counted twice. Before a demo, follow <code>ops/DEMO-CHECKLIST.md</code>: bring it up, run the tests, click through as shopper, seller and admin, take screenshots, tear it down.</p>
 <p>Locally, <code>npm run dev:api</code>, <code>dev:worker</code>, <code>dev:storefront</code>, <code>dev:vendor</code> and <code>dev:admin</code> start each part. CloudFront is written in Terraform but switched off until AWS verifies the account.</p>
 </section>

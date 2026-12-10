@@ -182,7 +182,10 @@ Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unl
 
 ## Current status
 
-- The AWS stack is **down** to save cost. `spaceborn.sh up` brings it back with the latest code and demo data; before showing it, follow [`ops/DEMO-CHECKLIST.md`](ops/DEMO-CHECKLIST.md). RDS Proxy, Redis TLS and the recommender have passed typecheck and unit tests but not yet a live run.
+- The AWS stack is **down** between demos: MSK, Multi-AZ RDS, RDS Proxy and two NAT gateways bill every hour it runs. `spaceborn.sh up` brings it back with the latest code and demo data, and [`ops/DEMO-CHECKLIST.md`](ops/DEMO-CHECKLIST.md) is the run sheet.
+- **Tested without AWS:** GitHub Actions runs the whole API suite (146 tests, 15 files) against real Postgres with pgvector on every push, recommendations, row-level security, the outbox and request tracing included, then builds every app.
+- **Proven only by a live run, not yet done:** the CloudWatch dashboard and alarms, the load-test numbers and autoscaling, RDS Proxy and Redis TLS in place, and the recommendation shelves in a browser.
+- **Time to bring it up** (estimates): about 45–60 minutes for `up`. Terraform takes 25–35 minutes, mostly MSK (3 brokers); RDS Multi-AZ and RDS Proxy finish inside that. Building the six images on CodeBuild and rolling them out takes another 15–20 minutes, then migrations and seeds a few more. A full demo session with tests, the click-through, the 11-minute load test and teardown (`destroy`, 15–25 minutes) is about 2–2.5 hours.
 - **Payments are simulated** during development (`payments_mock = true`). Put the Razorpay keys in Secrets Manager and set it to `false` before taking real orders.
 - **CloudFront** is waiting on AWS account verification. Once AWS approves it, set `enable_cloudfront = true` and run `up`.
 - Demo on Render: [spacebornecomdemo-1.onrender.com](https://spacebornecomdemo-1.onrender.com)
