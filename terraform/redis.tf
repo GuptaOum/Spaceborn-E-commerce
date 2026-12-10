@@ -43,5 +43,10 @@ resource "aws_elasticache_replication_group" "redis" {
   subnet_group_name          = aws_elasticache_subnet_group.redis.name
   security_group_ids         = [aws_security_group.redis.id]
 
+  # TLS between the tasks and Redis, and encrypted snapshots and swap on disk. Clients connect
+  # with rediss://; enabling either setting on an existing group replaces it.
+  transit_encryption_enabled = true
+  at_rest_encryption_enabled = true
+
   tags = { Name = "${local.name}-redis" }
 }

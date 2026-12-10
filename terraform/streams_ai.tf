@@ -310,7 +310,7 @@ locals {
 
   cad_worker_environment = [
     { name = "AWS_REGION", value = var.aws_region },
-    { name = "REDIS_URL", value = "redis://${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379" },
+    { name = "REDIS_URL", value = "rediss://${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379?ssl_cert_reqs=required" },
     { name = "CELERY_CAD_QUEUE", value = "cad" },
     { name = "UPLOADS_BUCKET", value = aws_s3_bucket.uploads.bucket },
     { name = "DB_HOST", value = aws_db_instance.main.address },

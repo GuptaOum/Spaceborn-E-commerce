@@ -19,12 +19,17 @@ resource "aws_security_group" "public_alb" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  ingress {
-    description = "Vendor hub when no domain/TLS is configured"
-    from_port   = 8080
-    to_port     = 8080
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+  # The plain-HTTP vendor port exists only on stacks without a certificate; with one, the
+  # vendor hub is served over HTTPS at vendor.<domain> and 8080 stays closed.
+  dynamic "ingress" {
+    for_each = local.https_enabled ? [] : [1]
+    content {
+      description = "Vendor hub when no domain/TLS is configured"
+      from_port   = 8080
+      to_port     = 8080
+      protocol    = "tcp"
+      cidr_blocks = ["0.0.0.0/0"]
+    }
   }
 
   egress {
