@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spaceborn architecture guide</title>
-<meta name="claude:search" content="A one-page architecture guide to the Spaceborn quick-commerce platform. A large system diagram shows every service, store and queue, followed by a step-by-step walk through one order, a service directory, and the security layers. Reads like an engineering onboarding handbook or a system design poster.">
+<meta name="claude:search" content="A one-page architecture guide to the Spaceborn quick-commerce platform, including the RDS Proxy connection pool and the zero-downtime setup. A large system diagram shows every service, store and queue, followed by a step-by-step walk through one order, a service directory, and the security layers. Reads like an engineering onboarding handbook or a system design poster.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -59,7 +59,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 
 <section class="band" id="map" style="padding-top:0">
 <figure>
-<svg class="map" viewBox="0 0 1240 720" role="img" aria-label="Spaceborn architecture: users reach a public load balancer, which sends traffic to the storefront, Seller Hub and API. The API writes each order and its outbox event to PostgreSQL in one transaction. An outbox worker reads the outbox, sends email through SES, makes Razorpay refunds, queues CAD jobs to a Python Celery worker through Redis, and relays events to Kafka on MSK, where a consumer builds admin insights. Admins reach a private admin panel through an internal load balancer and SSM.">
+<svg class="map" viewBox="0 0 1240 720" role="img" aria-label="Spaceborn architecture: users reach a public load balancer, which sends traffic to the storefront, Seller Hub and API. The API writes each order and its outbox event to PostgreSQL, through RDS Proxy, in one transaction. An outbox worker reads the outbox, sends email through SES, makes Razorpay refunds, queues CAD jobs to a Python Celery worker through Redis, and relays events to Kafka on MSK, where a consumer builds admin insights. Admins reach a private admin panel through an internal load balancer and SSM.">
 <defs>
 <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
 <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff8fa3"/></marker>
@@ -92,6 +92,8 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <path d="M150 68H200" fill="none" stroke="#8f7aa8" stroke-width="1.6" stroke-dasharray="5 5"/>
 <path d="M275 96V188" fill="none" stroke="#8f7aa8" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#a)"/>
 <path d="M580 330H888" fill="none" stroke="#ff8fa3" stroke-width="4" marker-end="url(#r)"/>
+<rect x="646" y="318" width="104" height="24" rx="12" fill="#26172d" stroke="#ff8fa3" stroke-width="1.5"/>
+<text x="698" y="334" text-anchor="middle" font-family="Inter,sans-serif" font-size="12" font-weight="600" fill="#f4eef6">RDS Proxy</text>
 <g font-family="Inter,sans-serif" font-size="11.5" fill="#b9a9c4">
 <text x="388" y="62" text-anchor="end">shop</text>
 <text x="398" y="152" text-anchor="end">sellers</text>
@@ -99,7 +101,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <text x="558" y="580" text-anchor="end">/v1/admin</text>
 <text x="488" y="410">chat</text>
 <text x="700" y="139">cache, rate limits</text>
-<text x="735" y="356" text-anchor="middle" fill="#ff8fa3">order + outbox row, one transaction</text>
+<text x="735" y="358" text-anchor="middle" fill="#ff8fa3">order + outbox row, one transaction</text>
 <text x="780" y="290">polls, skip locked</text>
 <text x="812" y="160">Celery task</text>
 <text x="876" y="376">takes task</text>
@@ -182,6 +184,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <h2>Where data lives</h2>
 <div class="grid">
 <div><h3>PostgreSQL 16 on RDS</h3><p>The source of truth: users, stores, catalog, stock, orders, payments, the outbox, and pgvector embeddings for similar-product search. Schema lives in plain SQL migrations.</p></div>
+<div><h3>RDS Proxy</h3><p>A managed connection pool in front of Postgres. Every API, worker and consumer task shares its warm connections, and it holds them open through a Multi-AZ failover. Migrations connect directly.</p></div>
 <div><h3>Redis on ElastiCache</h3><p>Catalog cache and rate limits, and the queue where CAD tasks wait for the Celery worker. Losing it loses no orders.</p></div>
 <div><h3>Kafka on Amazon MSK</h3><p>Three topics: domain events, copilot usage, and dead letters. Events are kept, so a new consumer such as a recommendation engine can replay history.</p></div>
 <div><h3>S3</h3><p>Private bucket for product photos and CAD files, written through short-lived pre-signed URLs.</p></div>
@@ -193,6 +196,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <section class="band" id="security">
 <h2>Security layers</h2>
 <div class="grid">
+<div><h3>Zero-downtime design</h3><p>Two Availability Zones, at least two API and storefront tasks, rolling deploys that start new tasks before stopping old ones, ALB health checks, connection draining, and RDS Multi-AZ behind RDS Proxy.</p></div>
 <div><h3>Network</h3><p>Only the public ALB has internet access. Apps, workers and data sit in private subnets with no public IPs. No SSH anywhere; admins use SSM.</p></div>
 <div><h3>Every route guarded</h3><p>A test lists every API route and fails the build if one has no auth guard. <code>/v1/admin*</code> is refused at the ALB as well.</p></div>
 <div><h3>Row-level security</h3><p>Postgres itself filters orders and payments to the calling customer or store, using per-transaction settings. A missing <code>where</code> clause still leaks nothing.</p></div>
