@@ -38,7 +38,7 @@ Admin (`tunnel admin`, then http://localhost:8080):
 Ops:
 
 - [ ] `status` shows every service at its desired count and the database available.
-- [ ] Dashboard after the load test: requests, p95 latency and the API task count rising, then falling.
+- [ ] Dashboard after the load test: requests, p95 latency and the API task count rising, then falling. Screenshot each of the five tiers (ALB, Fargate, data, Kafka, NAT) and the alarm strip for the report.
 - [ ] Pick one order's `requestId` from the API logs and find the same id in the worker and consumer logs.
 - [ ] Screenshots or a short screen recording of each part above, saved before teardown.
 
