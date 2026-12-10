@@ -168,12 +168,12 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <table class="stack">
 <thead><tr><th>Service</th><th>Built with</th><th>Job</th><th>Who can reach it</th></tr></thead>
 <tbody>
-<tr><td>Storefront</td><td>Next.js 16</td><td>Browse by location, cart, checkout, order tracking, print quotes</td><td>Public, through the ALB</td></tr>
+<tr><td>Storefront</td><td>Next.js 16</td><td>Browse by location, cart, checkout, order tracking, print quotes, &ldquo;Buy again&rdquo; and &ldquo;Recommended for you&rdquo; shelves</td><td>Public, through the ALB</td></tr>
 <tr><td>Seller Hub</td><td>Next.js 16</td><td>Orders, stock, listings, product proposals, rider location, nearby demand</td><td>Public, sellers sign in</td></tr>
 <tr><td>Admin panel</td><td>Next.js 16</td><td>Approve stores and products, regions, refunds, insights</td><td>Private: internal ALB, SSM only</td></tr>
-<tr><td>API</td><td>Express, TypeScript, Drizzle</td><td>Every read and write, auth, payments, tracking stream</td><td>Behind the ALB at <code>/v1/*</code></td></tr>
+<tr><td>API</td><td>Express, TypeScript, Drizzle</td><td>Every read and write, auth, payments, tracking stream, Bayesian recommendations</td><td>Behind the ALB at <code>/v1/*</code></td></tr>
 <tr><td>Outbox worker</td><td>Node, same code as the API</td><td>Emails, refunds, Celery hand-off, Kafka relay, expiry sweeps</td><td>Nobody: no inbound port</td></tr>
-<tr><td>Kafka consumer</td><td>Node, kafkajs</td><td>Builds insight tables from events, dead-letter on repeated failure</td><td>Nobody: no inbound port</td></tr>
+<tr><td>Kafka consumer</td><td>Node, kafkajs</td><td>Builds insight tables and recommender counts from events, dead-letter on repeated failure</td><td>Nobody: no inbound port</td></tr>
 <tr><td>Copilot</td><td>Python, LangGraph, Bedrock</td><td>Answers product questions, finds parts</td><td>Only the API, with a shared token</td></tr>
 <tr><td>CAD worker</td><td>Python, Celery</td><td>Measures CAD and STL uploads, suggests a print price</td><td>Nobody: takes tasks from Redis</td></tr>
 </tbody>
