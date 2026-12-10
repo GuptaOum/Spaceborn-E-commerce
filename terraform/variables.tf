@@ -160,6 +160,18 @@ variable "copilot_desired_count" {
   default = 1
 }
 
+variable "api_requests_per_task" {
+  description = "Target ALB requests per minute for each API task before another one starts."
+  type        = number
+  default     = 1000
+}
+
+variable "storefront_requests_per_task" {
+  description = "Target ALB requests per minute for each storefront task before another one starts."
+  type        = number
+  default     = 600
+}
+
 variable "copilot_max_count" {
   type    = number
   default = 4

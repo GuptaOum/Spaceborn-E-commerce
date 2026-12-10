@@ -196,7 +196,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <section class="band" id="security">
 <h2>Security layers</h2>
 <div class="grid">
-<div><h3>Zero-downtime design</h3><p>Two Availability Zones, at least two API and storefront tasks, rolling deploys that start new tasks before stopping old ones, ALB health checks, connection draining, and RDS Multi-AZ behind RDS Proxy.</p></div>
+<div><h3>Zero-downtime design</h3><p>Two Availability Zones, at least two API and storefront tasks, rolling deploys that start new tasks before stopping old ones and roll back on their own if the new ones fail, ALB health checks, scaling on CPU and on requests per task, connection draining, and RDS Multi-AZ behind RDS Proxy.</p></div>
 <div><h3>Network</h3><p>Only the public ALB has internet access. Apps, workers and data sit in private subnets with no public IPs. No SSH anywhere; admins use SSM.</p></div>
 <div><h3>Every route guarded</h3><p>A test lists every API route and fails the build if one has no auth guard. <code>/v1/admin*</code> is refused at the ALB as well.</p></div>
 <div><h3>Row-level security</h3><p>Postgres itself filters orders and payments to the calling customer or store, using per-transaction settings. A missing <code>where</code> clause still leaks nothing.</p></div>

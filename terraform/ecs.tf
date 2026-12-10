@@ -320,6 +320,8 @@ resource "aws_ecs_service" "service" {
     }
   }
 
+  # A release whose new tasks keep failing health checks or crashing is stopped and the previous
+  # task definition is put back automatically, instead of ECS retrying the bad one forever.
   deployment_circuit_breaker {
     enable   = true
     rollback = true
@@ -380,6 +382,35 @@ resource "aws_appautoscaling_target" "service" {
   scalable_dimension = "ecs:service:DesiredCount"
   min_capacity       = local.services[each.key].desired
   max_capacity       = each.value
+}
+
+# Second scaling signal for services behind the public ALB: requests per task. CPU alone misses
+# load that waits on I/O (database, Razorpay, long-lived tracking streams). With two target
+# tracking policies ECS scales out when either asks and scales in only when both allow it.
+locals {
+  request_scaled = {
+    api        = { target_group = aws_lb_target_group.api_public.arn_suffix, per_task = var.api_requests_per_task }
+    storefront = { target_group = aws_lb_target_group.storefront.arn_suffix, per_task = var.storefront_requests_per_task }
+  }
+}
+
+resource "aws_appautoscaling_policy" "requests" {
+  for_each           = local.request_scaled
+  name               = "${each.key}-alb-requests"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.service[each.key].service_namespace
+  resource_id        = aws_appautoscaling_target.service[each.key].resource_id
+  scalable_dimension = aws_appautoscaling_target.service[each.key].scalable_dimension
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = each.value.per_task
+    scale_in_cooldown  = 120
+    scale_out_cooldown = 30
+    predefined_metric_specification {
+      predefined_metric_type = "ALBRequestCountPerTarget"
+      resource_label         = "${aws_lb.public.arn_suffix}/${each.value.target_group}"
+    }
+  }
 }
 
 resource "aws_appautoscaling_policy" "cpu" {
