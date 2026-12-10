@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import type pg from 'pg';
 import { config } from '../config.js';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { ormFor } from '../db/orm.js';
 import { pool, withTransaction, type Db } from '../db/pool.js';
+import { fabFiles, fabJobHistory, fabJobs, payments, stores } from '../db/schema.js';
 import { conflict, forbidden, HttpError, notFound, unprocessable } from '../errors.js';
 import { haversineKm } from '../lib/geo.js';
 import { logger } from '../logger.js';
@@ -111,12 +114,18 @@ export async function getJob(db: Db, jobId: string, viewer: ActorContext): Promi
   const { rows } = await db.query<JobView>(`${JOB_SELECT} where j.id = $1`, [jobId]);
   const job = rows[0];
   if (!job || !canView(job, viewer)) throw notFound('Job not found');
-  const history = await db.query(
-    `select from_status as "from", to_status as "to", actor_role as "actorRole", note, created_at as "at"
-       from fab_job_history where job_id = $1 order by created_at`,
-    [jobId],
-  );
-  return forViewer({ ...job, history: history.rows }, viewer);
+  const history = await ormFor(db)
+    .select({
+      from: fabJobHistory.fromStatus,
+      to: fabJobHistory.toStatus,
+      actorRole: fabJobHistory.actorRole,
+      note: fabJobHistory.note,
+      at: fabJobHistory.createdAt,
+    })
+    .from(fabJobHistory)
+    .where(eq(fabJobHistory.jobId, jobId))
+    .orderBy(asc(fabJobHistory.createdAt));
+  return forViewer({ ...job, history }, viewer);
 }
 
 export async function listCustomerJobs(customerId: string, limit: number) {
@@ -150,18 +159,18 @@ export async function listAllJobs(statuses: FabStatus[] | null, limit: number, c
 
 /** The city a job's store sits in, or null when the job does not exist. */
 export async function jobCity(jobId: string): Promise<string | null> {
-  const { rows } = await pool.query<{ city: string }>(
-    'select s.city from fab_jobs j join stores s on s.id = j.store_id where j.id = $1',
-    [jobId],
-  );
-  return rows[0]?.city ?? null;
+  const [row] = await ormFor(pool)
+    .select({ city: stores.city })
+    .from(fabJobs)
+    .innerJoin(stores, eq(stores.id, fabJobs.storeId))
+    .where(eq(fabJobs.id, jobId));
+  return row?.city ?? null;
 }
 
 async function recordStatus(db: Db, jobId: string, from: FabStatus | null, to: FabStatus, actor: ActorContext, note?: string) {
-  await db.query(
-    `insert into fab_job_history (job_id, from_status, to_status, actor_id, actor_role, note) values ($1, $2, $3, $4, $5, $6)`,
-    [jobId, from, to, actor.uid, actor.role, note ?? null],
-  );
+  await ormFor(db)
+    .insert(fabJobHistory)
+    .values({ jobId, fromStatus: from, toStatus: to, actorId: actor.uid, actorRole: actor.role, note: note ?? null });
 }
 
 export function sanitizeFileName(raw: string) {
@@ -180,29 +189,26 @@ export async function saveUpload(ownerId: string, rawName: string, body: Buffer)
 
   const key = `fab/${ownerId.replace(/[^\w-]/g, '_')}/${crypto.randomUUID()}${ext}`;
   await storage.put(key, body);
-  const { rows } = await pool.query(
-    `insert into fab_files (owner_id, storage_key, file_name, size_bytes) values ($1, $2, $3, $4)
-     returning id, file_name as "fileName", size_bytes as "sizeBytes"`,
-    [ownerId, key, fileName, body.length],
-  );
-  return rows[0] as { id: string; fileName: string; sizeBytes: number };
+  const [file] = await ormFor(pool)
+    .insert(fabFiles)
+    .values({ ownerId, storageKey: key, fileName, sizeBytes: body.length })
+    .returning({ id: fabFiles.id, fileName: fabFiles.fileName, sizeBytes: fabFiles.sizeBytes });
+  return file!;
 }
 
 export async function getJobFile(jobId: string, fileId: string, viewer: ActorContext) {
-  const { rows } = await pool.query<{ storage_key: string; file_name: string; customer_id: string; store_id: string }>(
-    `select f.storage_key, f.file_name, j.customer_id, j.store_id
-       from fab_files f join fab_jobs j on j.id = f.job_id
-      where f.id = $1 and j.id = $2`,
-    [fileId, jobId],
-  );
-  const file = rows[0];
+  const [file] = await ormFor(pool)
+    .select({ storageKey: fabFiles.storageKey, fileName: fabFiles.fileName, customerId: fabJobs.customerId, storeId: fabJobs.storeId })
+    .from(fabFiles)
+    .innerJoin(fabJobs, eq(fabJobs.id, fabFiles.jobId))
+    .where(and(eq(fabFiles.id, fileId), eq(fabJobs.id, jobId)));
   const allowed =
     file &&
     (viewer.role === 'admin' ||
-      (viewer.role === 'vendor' && file.store_id === viewer.storeId) ||
-      (viewer.role === 'customer' && file.customer_id === viewer.uid));
+      (viewer.role === 'vendor' && file.storeId === viewer.storeId) ||
+      (viewer.role === 'customer' && file.customerId === viewer.uid));
   if (!allowed) throw notFound('File not found');
-  return { key: file.storage_key, fileName: file.file_name };
+  return { key: file.storageKey, fileName: file.fileName };
 }
 
 export interface CreateJobInput {
@@ -234,19 +240,30 @@ export async function createJob(input: CreateJobInput) {
       throw unprocessable('out_of_range', 'This service does not deliver to your address');
     }
 
-    const inserted = await c.query<{ id: string }>(
-      `insert into fab_jobs (customer_id, listing_id, store_id, kind, material, quantity, notes, delivery_address, distance_km)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-      [input.customerId, listing.id, listing.store_id, listing.kind, input.material, input.quantity, input.notes,
-        JSON.stringify(input.address), round2(distanceKm)],
-    );
-    const id = inserted.rows[0]!.id;
+    const orm = ormFor(c);
+    const [inserted] = await orm
+      .insert(fabJobs)
+      .values({
+        customerId: input.customerId,
+        listingId: listing.id,
+        storeId: listing.store_id,
+        kind: listing.kind,
+        status: 'submitted',
+        material: input.material,
+        quantity: input.quantity,
+        notes: input.notes,
+        deliveryAddress: input.address,
+        distanceKm: round2(distanceKm),
+      })
+      .returning({ id: fabJobs.id });
+    const id = inserted!.id;
 
-    const attached = await c.query(
-      `update fab_files set job_id = $1 where id = any($2::uuid[]) and owner_id = $3 and job_id is null returning id`,
-      [id, input.fileIds, input.customerId],
-    );
-    if (attached.rowCount !== new Set(input.fileIds).size) {
+    const attached = await orm
+      .update(fabFiles)
+      .set({ jobId: id })
+      .where(and(inArray(fabFiles.id, input.fileIds), eq(fabFiles.ownerId, input.customerId), isNull(fabFiles.jobId)))
+      .returning({ id: fabFiles.id });
+    if (attached.length !== new Set(input.fileIds).size) {
       throw conflict('One or more files are missing or already attached to another job');
     }
     await recordStatus(c, id, null, 'submitted', { role: 'customer', uid: input.customerId });
@@ -268,16 +285,25 @@ export interface QuoteInput {
 
 export async function quoteJob(input: QuoteInput) {
   await withTransaction(async (c) => {
-    const { rows } = await c.query('select id, status, store_id from fab_jobs where id = $1 for update', [input.jobId]);
-    const job = rows[0];
-    if (!job || job.store_id !== input.vendor.storeId) throw notFound('Job not found');
+    const orm = ormFor(c);
+    const [job] = await orm
+      .select({ id: fabJobs.id, status: sql<FabStatus>`${fabJobs.status}`, storeId: fabJobs.storeId })
+      .from(fabJobs)
+      .where(eq(fabJobs.id, input.jobId))
+      .for('update');
+    if (!job || job.storeId !== input.vendor.storeId) throw notFound('Job not found');
     if (!canTransitionJob(job.status, 'quoted', 'vendor')) throw conflict(`A ${job.status} job cannot be quoted`);
-    await c.query(
-      `update fab_jobs set status = 'quoted', quote_amount = $2, quote_note = $3, ready_in_hours = $4,
-              quoted_at = now(), quote_expires_at = now() + make_interval(hours => $5)
-        where id = $1`,
-      [job.id, input.amount, input.note ?? null, input.readyInHours, QUOTE_VALID_HOURS],
-    );
+    await orm
+      .update(fabJobs)
+      .set({
+        status: 'quoted',
+        quoteAmount: input.amount,
+        quoteNote: input.note ?? null,
+        readyInHours: input.readyInHours,
+        quotedAt: sql`now()`,
+        quoteExpiresAt: sql`now() + make_interval(hours => ${QUOTE_VALID_HOURS})`,
+      })
+      .where(eq(fabJobs.id, job.id));
     await recordStatus(c, job.id, job.status, 'quoted', input.vendor, `Quoted ₹${input.amount}`);
     await enqueue(c, 'fab_job.status_changed', { jobId: job.id, from: job.status, to: 'quoted' });
   });
@@ -285,12 +311,15 @@ export async function quoteJob(input: QuoteInput) {
 }
 
 async function jobPayment(jobId: string) {
-  const { rows } = await pool.query(
-    `select provider, provider_order_id as "providerOrderId", amount_paise as "amountPaise", status
-       from payments where fab_job_id = $1`,
-    [jobId],
-  );
-  const payment = rows[0];
+  const [payment] = await ormFor(pool)
+    .select({
+      provider: payments.provider,
+      providerOrderId: payments.providerOrderId,
+      amountPaise: payments.amountPaise,
+      status: payments.status,
+    })
+    .from(payments)
+    .where(eq(payments.fabJobId, jobId));
   return (
     payment && { ...payment, currency: 'INR', keyId: payment.provider === 'razorpay' ? (config.RAZORPAY_KEY_ID ?? null) : null }
   );
@@ -313,10 +342,10 @@ export async function acceptQuote(jobId: string, customerId: string) {
     const quote = Number(job.quote_amount);
     const fee = deliveryFee(quote, Number(job.distance_km));
     const total = round2(quote + fee + PLATFORM_FEE);
-    await c.query(
-      `update fab_jobs set status = 'pending_payment', delivery_fee = $2, platform_fee = $3, grand_total = $4 where id = $1`,
-      [job.id, fee, PLATFORM_FEE, total],
-    );
+    await ormFor(c)
+      .update(fabJobs)
+      .set({ status: 'pending_payment', deliveryFee: fee, platformFee: PLATFORM_FEE, grandTotal: total })
+      .where(eq(fabJobs.id, job.id));
     await recordStatus(c, job.id, job.status, 'pending_payment', customer, 'Quote accepted');
     return total;
   });
@@ -326,11 +355,10 @@ export async function acceptQuote(jobId: string, customerId: string) {
       const amountPaise = toPaise(grandTotal);
       const providerOrderId =
         config.paymentsMode === 'razorpay' ? (await createProviderOrder(jobId, amountPaise)).providerOrderId : `mock_fab_${jobId}`;
-      await pool.query(
-        `insert into payments (fab_job_id, provider, provider_order_id, amount_paise) values ($1, $2, $3, $4)
-         on conflict (fab_job_id) do nothing`,
-        [jobId, config.paymentsMode, providerOrderId, amountPaise],
-      );
+      await ormFor(pool)
+        .insert(payments)
+        .values({ fabJobId: jobId, provider: config.paymentsMode, providerOrderId, amountPaise })
+        .onConflictDoNothing({ target: payments.fabJobId });
     } catch (err) {
       logger.error({ err, jobId }, 'could not create payment for fabrication job');
       throw new HttpError(502, 'payment_unavailable', 'Payments are temporarily unavailable. Please try again.');
@@ -340,18 +368,22 @@ export async function acceptQuote(jobId: string, customerId: string) {
 }
 
 export async function markFabPaid(c: pg.PoolClient, jobId: string, paymentId: string, providerPaymentId: string, amountPaise: number) {
-  const { rows } = await c.query('select status from fab_jobs where id = $1', [jobId]);
-  const status = rows[0]?.status as FabStatus;
+  const orm = ormFor(c);
+  const [row] = await orm.select({ status: fabJobs.status }).from(fabJobs).where(eq(fabJobs.id, jobId));
+  const status = row?.status as FabStatus;
   const system: ActorContext = { role: 'system', uid: null };
 
   if (status === 'pending_payment') {
-    await c.query(`update payments set status = 'captured', provider_payment_id = $2 where id = $1`, [paymentId, providerPaymentId]);
-    await c.query(`update fab_jobs set status = 'in_production', paid_at = now(), quote_expires_at = null where id = $1`, [jobId]);
+    await orm.update(payments).set({ status: 'captured', providerPaymentId }).where(eq(payments.id, paymentId));
+    await orm
+      .update(fabJobs)
+      .set({ status: 'in_production', paidAt: sql`now()`, quoteExpiresAt: null })
+      .where(eq(fabJobs.id, jobId));
     await recordStatus(c, jobId, 'pending_payment', 'in_production', system, 'Payment received');
     await enqueue(c, 'fab_job.paid', { jobId });
     return;
   }
-  await c.query(`update payments set status = 'refund_pending', provider_payment_id = $2 where id = $1`, [paymentId, providerPaymentId]);
+  await orm.update(payments).set({ status: 'refund_pending', providerPaymentId }).where(eq(payments.id, paymentId));
   await enqueue(c, 'refund.requested', { paymentId, jobId, providerPaymentId, amountPaise });
   logger.warn({ jobId, status }, 'payment captured for inactive fabrication job, refund queued');
 }
@@ -419,7 +451,7 @@ export async function transitionJob(input: JobTransitionInput, db?: pg.PoolClien
     await recordStatus(c, job.id, from, input.to, actor, input.reason);
 
     if (input.to === 'cancelled' && FAB_PAID_STATUSES.includes(from) && job.payment_status === 'captured') {
-      await c.query(`update payments set status = 'refund_pending' where id = $1`, [job.payment_id]);
+      await ormFor(c).update(payments).set({ status: 'refund_pending' }).where(eq(payments.id, job.payment_id));
       await enqueue(c, 'refund.requested', {
         paymentId: job.payment_id,
         jobId: job.id,
@@ -499,7 +531,10 @@ export async function expireQuotes(batchSize = 50): Promise<number> {
       [batchSize],
     );
     for (const { id, status } of rows) {
-      await c.query(`update fab_jobs set status = 'expired', quote_expires_at = null, close_reason = 'Quote expired' where id = $1`, [id]);
+      await ormFor(c)
+        .update(fabJobs)
+        .set({ status: 'expired', quoteExpiresAt: null, closeReason: 'Quote expired' })
+        .where(eq(fabJobs.id, id));
       await recordStatus(c, id, status, 'expired', { role: 'system', uid: null }, 'Quote expired');
     }
     return rows.length;
