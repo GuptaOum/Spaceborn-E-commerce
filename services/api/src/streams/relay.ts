@@ -3,7 +3,7 @@ import { publish, TOPICS } from './kafka.js';
 
 // Only identifiers and state changes leave the database. Payloads also carry handover OTPs and
 // provider payment ids, which have no business in an analytics stream.
-const STREAMED_FIELDS = ['orderId', 'jobId', 'storeId', 'checkoutId', 'paymentId', 'from', 'to', 'amountPaise'] as const;
+const STREAMED_FIELDS = ['orderId', 'jobId', 'storeId', 'checkoutId', 'paymentId', 'from', 'to', 'amountPaise', 'requestId'] as const;
 
 export function domainEvent(row: { id: number; topic: string; payload: Record<string, unknown>; created_at: Date }) {
   const data: Record<string, unknown> = {};
@@ -13,7 +13,7 @@ export function domainEvent(row: { id: number; topic: string; payload: Record<st
     // Keyed by the order/job so every event of one aggregate lands on one partition, in order.
     key: String(aggregate),
     value: { eventId: row.id, type: row.topic, occurredAt: row.created_at.toISOString(), data },
-    headers: { 'event-type': row.topic },
+    headers: { 'event-type': row.topic, ...(typeof row.payload.requestId === 'string' ? { 'request-id': row.payload.requestId } : {}) },
   };
 }
 

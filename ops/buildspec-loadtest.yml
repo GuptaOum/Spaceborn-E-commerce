@@ -1,0 +1,21 @@
+version: 0.2
+
+# Runs ops/loadtest/shop.js with k6 against the live stack. Started by `ops/spaceborn.sh loadtest`,
+# which passes BASE_URL and PEAK_VUS. k6 is a single static binary, so nothing else is installed.
+
+env:
+  variables:
+    K6_VERSION: "0.57.0"
+
+phases:
+  install:
+    commands:
+      - curl -fsSL "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-amd64.tar.gz" | tar -xz
+      - mv "k6-v${K6_VERSION}-linux-amd64/k6" /usr/local/bin/k6
+      - k6 version
+  build:
+    commands:
+      - echo "Load testing ${BASE_URL} with up to ${PEAK_VUS} shoppers"
+      - k6 run --no-color --summary-export loadtest-summary.json ops/loadtest/shop.js
+    finally:
+      - test -f loadtest-summary.json && cat loadtest-summary.json || true

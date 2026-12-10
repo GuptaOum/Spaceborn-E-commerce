@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { pool, withTransaction } from './db/pool.js';
+import { runWithRequestId } from './lib/requestContext.js';
 import { logger } from './logger.js';
 import { applyRecord, pruneInbox } from './streams/analytics.js';
 import { ensureTopics, kafkaClient, publish, TOPICS } from './streams/kafka.js';
@@ -39,9 +40,12 @@ async function main() {
       const raw = message.value?.toString() ?? '';
       try {
         const value = parseStreamValue(raw);
-        await withRetry(
-          () => withTransaction((c) => applyRecord(c, GROUP, { topic, partition, offset: message.offset, value }, TOPICS)),
-          RETRY,
+        const requestId = message.headers?.['request-id']?.toString() ?? null;
+        await runWithRequestId(requestId, () =>
+          withRetry(
+            () => withTransaction((c) => applyRecord(c, GROUP, { topic, partition, offset: message.offset, value }, TOPICS)),
+            RETRY,
+          ),
         );
       } catch (err) {
         const source = { topic, partition, offset: message.offset, key: message.key?.toString() ?? null };

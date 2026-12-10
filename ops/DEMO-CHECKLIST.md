@@ -11,6 +11,7 @@ hours: most of it is `up` waiting for MSK and RDS. Every command is `ops/spacebo
 4. `demo-orders you@example.com`: gives that account its own order history, so its shelves are personal.
 5. `grant-admin you@example.com` if you will also show the admin panel.
 6. `demo-check`: probes the live stack and prints the list below.
+7. `loadtest`: about 11 minutes of simulated shoppers. Keep the dashboard (`terraform output dashboard_url`) open: note the p95 latency and how many API tasks it scaled to, and screenshot it.
 
 ## Click through
 
@@ -37,6 +38,8 @@ Admin (`tunnel admin`, then http://localhost:8080):
 Ops:
 
 - [ ] `status` shows every service at its desired count and the database available.
+- [ ] Dashboard after the load test: requests, p95 latency and the API task count rising, then falling.
+- [ ] Pick one order's `requestId` from the API logs and find the same id in the worker and consumer logs.
 - [ ] Screenshots or a short screen recording of each part above, saved before teardown.
 
 ## Tear it down

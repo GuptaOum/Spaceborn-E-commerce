@@ -1,3 +1,4 @@
+import { currentRequestId, runWithRequestId } from './lib/requestContext.js';
 import type { Db } from './db/pool.js';
 
 export type OutboxTopic =
@@ -11,7 +12,10 @@ export type OutboxTopic =
   | 'fab_job.status_changed';
 
 export async function enqueue(db: Db, topic: OutboxTopic, payload: Record<string, unknown>) {
-  await db.query('insert into outbox (topic, payload) values ($1, $2)', [topic, JSON.stringify(payload)]);
+  // The request that caused the event travels with it, so the worker's and consumer's logs link back.
+  const requestId = currentRequestId();
+  const body = requestId && payload.requestId === undefined ? { ...payload, requestId } : payload;
+  await db.query('insert into outbox (topic, payload) values ($1, $2)', [topic, JSON.stringify(body)]);
 }
 
 export interface OutboxRow {
@@ -60,7 +64,7 @@ export async function drainOutbox(
     const row = await claim(db);
     if (!row) break;
     try {
-      await handle(row);
+      await runWithRequestId(typeof row.payload.requestId === 'string' ? row.payload.requestId : null, () => handle(row));
       await db.query('update outbox set processed_at = now() where id = $1', [row.id]);
     } catch (err) {
       const attempts = row.attempts + 1;

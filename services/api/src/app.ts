@@ -3,6 +3,8 @@ import helmet from 'helmet';
 import { config } from './config.js';
 import { pool } from './db/pool.js';
 import { errorHandler, forbidden, notFound } from './errors.js';
+import { requestIdFrom, runWithRequestId } from './lib/requestContext.js';
+import { logger } from './logger.js';
 import { adminRouter } from './routes/admin.js';
 import { aiRouter } from './routes/ai.js';
 import { catalogRouter } from './routes/catalog.js';
@@ -18,6 +20,25 @@ export function createApp() {
   app.disable('x-powered-by');
   app.set('trust proxy', config.TRUST_PROXY_HOPS);
   app.use(helmet());
+
+  // Request id and one access log line per request. The query string is left out: it carries the
+  // shopper's location. Health checks are skipped so the load balancer does not flood the logs.
+  app.use((req, res, next) => {
+    const requestId = requestIdFrom(req.headers);
+    res.setHeader('X-Request-Id', requestId);
+    const started = process.hrtime.bigint();
+    res.on('finish', () => {
+      if (req.path === '/health' || req.path === '/v1/health') return;
+      const ms = Number(process.hrtime.bigint() - started) / 1e6;
+      runWithRequestId(requestId, () =>
+        logger.info(
+          { method: req.method, route: req.route?.path ? `${req.baseUrl}${req.route.path}` : req.path, status: res.statusCode, ms: Math.round(ms) },
+          'request',
+        ),
+      );
+    });
+    runWithRequestId(requestId, next);
+  });
 
   if (config.CORS_ORIGIN) {
     const origins = config.CORS_ORIGIN.split(',').map((s) => s.trim());

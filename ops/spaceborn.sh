@@ -24,6 +24,8 @@
 #   tunnel [admin|db]  Port-forward the admin panel (8080) or Postgres (5433) over SSM.
 #   test               Run the API tests, database integration tests included, on CodeBuild against a
 #                      throwaway Postgres. Sends the working tree, so uncommitted changes are tested.
+#   loadtest [peak]    Load test the live stack from CodeBuild with k6 (default 300 shoppers, ~11 minutes),
+#                      then show how far the API scaled out. Watch it on the dashboard_url output.
 #   secrets            Prompt for the Firebase service account file and Razorpay keys and store them in
 #                      Secrets Manager. Values are typed into this terminal only and never echoed.
 #
@@ -227,6 +229,44 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
   ok "All tests passed"
 }
 
+cmd_loadtest() {
+  local peak="${1:-300}" base build_bucket zip build_id status stream before after
+  [[ "$peak" =~ ^[0-9]+$ ]] || die "Usage: ops/spaceborn.sh loadtest [peak-shoppers]"
+  base="$(tf_output storefront_url)"
+  [[ -n "$base" ]] || die "No storefront_url output: is the stack up?"
+  build_bucket="spaceborn-build-$(account_id)"
+  before="$(aws_ ecs describe-services --cluster "$CLUSTER" --services api --query 'services[0].desiredCount' --output text)"
+
+  zip="$(mktemp -u).zip"
+  (cd "$ROOT" && python -c "
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
+    for name in ('ops/buildspec-loadtest.yml', 'ops/loadtest/shop.js'): z.write(name)
+" "$zip")
+  aws_ s3 cp "$zip" "s3://$build_bucket/src-loadtest.zip" --only-show-errors
+  rm -f "$zip"
+
+  info "Load testing $base with up to $peak shoppers (about 11 minutes). Dashboard: $(tf_output dashboard_url)"
+  build_id="$(aws_ codebuild start-build --project-name "$BUILD_PROJECT" \
+    --source-location-override "$build_bucket/src-loadtest.zip" --buildspec-override ops/buildspec-loadtest.yml \
+    --environment-variables-override "name=BASE_URL,value=$base,type=PLAINTEXT" "name=PEAK_VUS,value=$peak,type=PLAINTEXT" \
+    --query 'build.id' --output text)"
+  while :; do
+    sleep 30
+    status="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].buildStatus' --output text)"
+    after="$(aws_ ecs describe-services --cluster "$CLUSTER" --services api --query 'services[0].desiredCount' --output text)"
+    echo "  $status  (API tasks: $after)"
+    [[ "$status" == "IN_PROGRESS" ]] || break
+  done
+  stream="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].logs.streamName' --output text)"
+  PYTHONUTF8=1 MSYS_NO_PATHCONV=1 aws_ logs get-log-events --start-from-head --log-group-name "/aws/codebuild/$BUILD_PROJECT" --log-stream-name "$stream" \
+    --query 'events[].message' --output text | tr '\t' '\n' | grep -aE 'http_req_duration|http_req_failed|http_reqs|iterations|vus_max|product_page_ms|checks|✓|✗' | tail -30
+  echo
+  ok "API tasks: $before before the test, $after at the end (scale-in follows over the next minutes)."
+  [[ "$status" == "SUCCEEDED" ]] || die "Load test $status: a threshold failed or k6 errored. Full log: aws logs tail /aws/codebuild/$BUILD_PROJECT --log-stream-names $stream --region $REGION"
+  ok "Thresholds held: under 1% errors, p95 under 800 ms, p99 under 2 s."
+}
+
 cmd_deploy() {
   local tag="${1:-}" zip build_bucket vendor_url build_id status stream entry
   [[ -n "$tag" ]] || tag="git-$(git -C "$ROOT" rev-parse --short HEAD)"
@@ -418,6 +458,7 @@ case "${1:-}" in
   tunnel) cmd_tunnel "${2:-admin}" ;;
   secrets) cmd_secrets "${2:-}" ;;
   test) cmd_test ;;
+  loadtest) cmd_loadtest "${2:-}" ;;
   -h | --help | help) usage 0 ;;
   *) usage 1 ;;
 esac

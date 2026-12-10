@@ -207,6 +207,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <section class="band" id="security">
 <h2>Security layers</h2>
 <div class="grid">
+<div><h3>Seeing it run</h3><p>Every request gets an id that rides on its log lines, its outbox events and their Kafka headers, so one search follows an order through the API, the worker and the consumer. Alarms cover API errors and p95 latency, unhealthy tasks, the database, given-up outbox events and dead letters; one CloudWatch dashboard shows them with task counts. A k6 load test run from CodeBuild proves the autoscaling with numbers.</p></div>
 <div><h3>Zero-downtime design</h3><p>Two Availability Zones, at least two API and storefront tasks, rolling deploys that start new tasks before stopping old ones and roll back on their own if the new ones fail, ALB health checks, scaling on CPU and on requests per task, connection draining, and RDS Multi-AZ behind RDS Proxy.</p></div>
 <div><h3>Network</h3><p>Only the public ALB has internet access, on 80 (redirects to HTTPS) and 443 with TLS 1.3. Seller Hub is HTTPS too, at <code>vendor.</code> the domain. Apps, workers and data sit in private subnets with no public IPs. No SSH anywhere; admins use SSM.</p></div>
 <div><h3>Every route guarded</h3><p>A test lists every API route and fails the build if one has no auth guard. <code>/v1/admin*</code> is refused at the ALB as well.</p></div>
@@ -226,6 +227,7 @@ bash ops/spaceborn.sh deploy             # roll out new images
 bash ops/spaceborn.sh test               # run the API tests on CodeBuild against real Postgres
 bash ops/spaceborn.sh demo-orders EMAIL  # give your own account an order history for personal shelves
 bash ops/spaceborn.sh demo-check         # probe the live stack, then print the click-through checklist
+bash ops/spaceborn.sh loadtest           # k6 from CodeBuild: latency, errors, how far the API scaled
 bash ops/spaceborn.sh tunnel             # open the admin panel through SSM
 bash down.sh                    # tear everything down except the image repositories</pre>
 <p><strong>Demo data.</strong> The seed places 120 delivered orders for 24 demo shoppers who follow a few buying habits (boards with sensors, motors with power), so recommendations show real &ldquo;bought together&rdquo; patterns on a fresh stack. Orders feed the recommender directly, never through Kafka, so nothing is counted twice. Before a demo, follow <code>ops/DEMO-CHECKLIST.md</code>: bring it up, run the tests, click through as shopper, seller and admin, take screenshots, tear it down.</p>

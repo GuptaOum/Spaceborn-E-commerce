@@ -151,7 +151,16 @@ npm run typecheck                      # every workspace
 AWS_PROFILE=<profile> bash ops/spaceborn.sh test
 ```
 
-`spaceborn.sh test` zips the tracked files, runs the API suite on AWS CodeBuild against a real PostgreSQL + pgvector container and prints the result, so no Docker is needed on your machine. The suite has 132 tests across 13 files: orders and fulfilment, payments and refunds, the outbox, role checks, row-level security, live tracking, listings, search and the storefront.
+`spaceborn.sh test` zips the tracked files, runs the API suite on AWS CodeBuild against a real PostgreSQL + pgvector container and prints the result, so no Docker is needed on your machine. The suite covers orders and fulfilment, payments and refunds, the outbox, role checks, row-level security, live tracking, listings, search, the storefront, recommendations and request tracing.
+
+GitHub Actions runs the same full suite on every push, against a pgvector Postgres service container, then builds every app.
+
+## Observability and load
+
+- **One id per request.** The API takes `X-Request-Id` (or the ALB trace id), returns it, and stamps it on every log line, on the outbox events the request writes, and on the Kafka message headers. The worker and the consumer log under the same id, so one search in CloudWatch Logs shows an order's whole path.
+- **Alarms** (to the alerts SNS topic): API 5xx, API p95 latency over 1.5 s, an unhealthy API task, database CPU and storage, outbox events given up, Kafka dead letters, the consumer not running, RDS Proxy borrow latency.
+- **Dashboard** (`terraform output dashboard_url`): requests and errors, p50/p95/p99 latency, running tasks per service, CPU, database, pipeline failures, and a Logs Insights table of the slowest and failing requests with their ids.
+- **Load test.** `spaceborn.sh loadtest [peak]` runs a k6 scenario (`ops/loadtest/shop.js`) from CodeBuild: up to 300 shoppers browsing near the demo stores for about 11 minutes. It fails unless errors stay under 1%, p95 under 800 ms and p99 under 2 s, and reports how many API tasks autoscaling added.
 
 ## Operating the AWS stack
 
@@ -164,6 +173,7 @@ AWS_PROFILE=<profile> bash ops/spaceborn.sh test
 | `spaceborn.sh migrate` / `seed` | Runs migrations or demo data as one-off tasks |
 | `spaceborn.sh demo-orders [email]` | Loads delivered order history for demo shoppers (and optionally your account) so recommendations have data |
 | `spaceborn.sh demo-check` | Probes the live stack, then prints the click-through list in [`ops/DEMO-CHECKLIST.md`](ops/DEMO-CHECKLIST.md) |
+| `spaceborn.sh loadtest [peak]` | k6 load test from CodeBuild; prints latency, errors and how far the API scaled out |
 | `spaceborn.sh tunnel` | Opens the admin panel through SSM |
 | `spaceborn.sh status` | Shows what is running |
 | `down.sh` | Lifts deletion protection, then destroys everything except the image repositories |
