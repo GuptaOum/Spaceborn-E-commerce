@@ -40,7 +40,7 @@ flowchart TD
 
     subgraph Tier2["2. Edge & Front Door (AWS ap-south-1)"]
         CF["⚡ CloudFront CDN (optional)<br/>• off until the AWS account is verified"]:::edge
-        ALB["🔀 Public Load Balancer (ALB)<br/>• Port 80 ➔ Storefront<br/>• Port 8080 ➔ Vendor Hub<br/>• /v1/* ➔ Backend API"]:::ingress
+        ALB["🔀 Public Load Balancer (ALB)<br/>• HTTPS 443 ➔ Storefront<br/>• vendor.domain ➔ Vendor Hub<br/>• /v1/* ➔ Backend API"]:::ingress
     end
 
     subgraph Tier3["3. Private Application Tier (ECS Fargate Containers)"]
@@ -66,7 +66,7 @@ flowchart TD
     CF --> ALB
 
     ALB -->|Port 80| STORE
-    ALB -->|Port 8080| VENDOR
+    ALB -->|vendor.domain| VENDOR
     ALB -->|API Calls /v1/*| API
 
     ADMIN -.->|Zero-SSH Session| ADMIN_APP
@@ -86,13 +86,13 @@ flowchart TD
 
 | Layer | What it is | What it does |
 |---|---|---|
-| Front door | Public ALB | Sends shoppers to the storefront, sellers to Seller Hub and `/v1/*` to the API. `/v1/admin*` is refused at the ALB. |
+| Front door | Public ALB | HTTPS only (TLS 1.3; port 80 redirects). Sends shoppers to the storefront, `vendor.<domain>` to Seller Hub and `/v1/*` to the API. `/v1/admin*` is refused at the ALB. Port 8080 opens only on a stack with no certificate. |
 | Edge cache | CloudFront (optional) | Written in Terraform and switched off with `enable_cloudfront = false` until AWS verifies the account. The domain points at the ALB meanwhile. |
 | Compute | ECS Fargate | Runs the apps, the API and the worker in private subnets with no public IPs. |
 | Admin | Internal ALB + SSM bastion | The admin panel is not reachable from the internet; `ops/spaceborn.sh tunnel` opens it through AWS SSM. No SSH, no port 22. |
 | Database | RDS PostgreSQL 16 + pgvector | Orders, catalog, stock and product embeddings. Multi-AZ is a Terraform switch (`db_multi_az`). |
 | Connection pool | RDS Proxy | Shares a small set of warm database connections across every API and worker task, and rides out a Multi-AZ failover. Migrations connect directly. Switch: `enable_rds_proxy`. |
-| Cache | ElastiCache Redis | Catalog cache and rate limits. |
+| Cache | ElastiCache Redis | Catalog cache, rate limits and the Celery queue for CAD jobs. Encrypted in transit (`rediss://`) and at rest. |
 | Worker | Outbox poller | Sends handover codes through SES and makes Razorpay refunds, outside the checkout request. |
 | AI | Copilot and CAD worker | The copilot answers product questions; the CAD worker measures an uploaded file and suggests a price the maker confirms. |
 
@@ -104,6 +104,7 @@ flowchart TD
 - **Row-level security.** Orders and payments have Postgres policies (`migrations/018`). Each transaction names its caller with `set_config('app.role' / 'app.uid' / 'app.store_id')`, so a customer query sees only that customer's orders and a vendor query only its store's, even without a `where` clause. The worker, webhooks and admins run as the system.
 - **Auth on every route.** A test scans every API route and fails the build if one has no auth guard. Regional admins see only their own cities.
 - **Payments.** Razorpay webhooks are verified by signature; refunds are recorded in a ledger so a retry never pays twice.
+- **Encryption.** TLS from the browser to the ALB and from the apps to Postgres (through RDS Proxy) and Redis. RDS, Redis, S3 and Secrets Manager are encrypted at rest.
 
 ## Repository layout
 
@@ -169,6 +170,7 @@ Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unl
 ## Current status
 
 - The code is complete and tested; the AWS stack is **down** to save cost. `spaceborn.sh up` brings it back with the latest code.
+- **Payments are simulated** during development (`payments_mock = true`). Put the Razorpay keys in Secrets Manager and set it to `false` before taking real orders.
 - **CloudFront** is waiting on AWS account verification. Once AWS approves it, set `enable_cloudfront = true` and run `up`.
 - Demo on Render: [spacebornecomdemo-1.onrender.com](https://spacebornecomdemo-1.onrender.com)
 
