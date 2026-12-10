@@ -424,11 +424,13 @@ export async function transitionJob(input: JobTransitionInput, db?: pg.PoolClien
       const otp = input.otp ?? '';
       const matches = otp.length === code.length && crypto.timingSafeEqual(Buffer.from(otp), Buffer.from(code));
       if (!matches) {
+        // Burning the code restarts the clock, so the next one waits out FAB_OTP_BURN_WAIT_SECONDS.
         await c.query(
           `update fab_jobs
               set handover_otp_attempts = handover_otp_attempts + 1,
                   handover_otp = case when handover_otp_attempts + 1 >= $2 then null else handover_otp end,
-                  handover_otp_expires_at = case when handover_otp_attempts + 1 >= $2 then null else handover_otp_expires_at end
+                  handover_otp_expires_at = case when handover_otp_attempts + 1 >= $2 then null else handover_otp_expires_at end,
+                  handover_otp_sent_at = case when handover_otp_attempts + 1 >= $2 then now() else handover_otp_sent_at end
             where id = $1`,
           [job.id, FAB_OTP_MAX_ATTEMPTS],
         );
@@ -465,7 +467,8 @@ export async function transitionJob(input: JobTransitionInput, db?: pg.PoolClien
             set handover_otp = $2,
                 handover_otp_sent_at = now(),
                 handover_otp_expires_at = now() + make_interval(mins => $3),
-                handover_otp_attempts = 0
+                handover_otp_attempts = 0,
+                handover_otp_mints = handover_otp_mints + 1
           where id = $1`,
         [job.id, crypto.randomInt(1000, 10000).toString(), FAB_OTP_TTL_MINUTES],
       );
@@ -479,6 +482,10 @@ export async function transitionJob(input: JobTransitionInput, db?: pg.PoolClien
 }
 
 const FAB_OTP_RESEND_SECONDS = 45;
+// Same limits as catalogue orders: the first code (sent when the rider leaves) plus two fresh ones,
+// and a 15-minute wait after five wrong guesses, so a 4-digit code cannot be walked.
+const FAB_OTP_MAX_MINTS = 3;
+const FAB_OTP_BURN_WAIT_SECONDS = 15 * 60;
 
 // The code is first sent when the rider leaves. A ride longer than its life, or five wrong guesses,
 // needs a fresh one at the door. A live code is re-sent as it is; the vendor never sees it.
@@ -490,10 +497,14 @@ export async function requestFabHandoverOtp(jobId: string, actor: ActorContext) 
       store_id: string;
       handover_otp: string | null;
       otp_live: boolean;
+      attempts: number;
+      mints: number;
+      sent_at: Date | null;
       resend_in: number | null;
     }>(
-      `select id, status, store_id, handover_otp,
+      `select id, status, store_id, handover_otp, handover_otp_attempts as attempts, handover_otp_mints as mints,
               (handover_otp is not null and handover_otp_expires_at > now()) as otp_live,
+              handover_otp_sent_at as sent_at,
               greatest(0, ceil(extract(epoch from (handover_otp_sent_at + make_interval(secs => $2) - now()))))::int as resend_in
          from fab_jobs where id = $1 for update`,
       [jobId, FAB_OTP_RESEND_SECONDS],
@@ -501,17 +512,26 @@ export async function requestFabHandoverOtp(jobId: string, actor: ActorContext) 
     const job = rows[0];
     if (!job || actor.role !== 'vendor' || job.store_id !== actor.storeId) throw notFound('Job not found');
     if (job.status !== 'out_for_delivery') throw conflict('The delivery code can be sent once the job is out for delivery');
+    const burned = !job.otp_live && job.attempts >= FAB_OTP_MAX_ATTEMPTS;
+    if (burned && job.sent_at) {
+      const wait = Math.ceil((job.sent_at.getTime() + FAB_OTP_BURN_WAIT_SECONDS * 1000 - Date.now()) / 1000);
+      if (wait > 0) throw conflict(`Too many wrong codes. Wait ${wait}s before sending a new one.`, { retryAfterSeconds: wait });
+    }
     if (job.resend_in && job.resend_in > 0) {
       throw conflict(`A code was just sent. Try again in ${job.resend_in}s`, { retryAfterSeconds: job.resend_in });
     }
     const reusing = Boolean(job.otp_live && job.handover_otp);
+    if (!reusing && job.mints >= FAB_OTP_MAX_MINTS) {
+      throw conflict('This job has had too many delivery codes. Contact support.');
+    }
     const code = reusing && job.handover_otp ? job.handover_otp : crypto.randomInt(1000, 10000).toString();
     const stamped = await c.query<{ sent_at: Date; expires_at: Date }>(
       `update fab_jobs
           set handover_otp = $2,
               handover_otp_sent_at = now(),
               handover_otp_expires_at = case when $4 then handover_otp_expires_at else now() + make_interval(mins => $3) end,
-              handover_otp_attempts = case when $4 then handover_otp_attempts else 0 end
+              handover_otp_attempts = case when $4 then handover_otp_attempts else 0 end,
+              handover_otp_mints = case when $4 then handover_otp_mints else handover_otp_mints + 1 end
         where id = $1
         returning handover_otp_sent_at as sent_at, handover_otp_expires_at as expires_at`,
       [job.id, code, FAB_OTP_TTL_MINUTES, reusing],

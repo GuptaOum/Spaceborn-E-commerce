@@ -5,7 +5,8 @@ import { streamServerEvents } from '@spaceborn/web-core/api';
 
 // Seller Hub's live line to the shop: GET /v1/vendor/alerts, a server-sent stream fed by the
 // seller-alerts Kafka consumer group. It reconnects on its own with a growing pause, and says so
-// when the server has live alerts switched off; the 20-second refresh keeps working either way.
+// when the server has live alerts switched off (asking again every minute); the 20-second refresh
+// keeps working either way.
 
 export type SellerAlert =
   | { type: 'new_order'; orderId: string; orderNumber: number; items: number; firstItem: string | null; total: number; at: string }
@@ -14,6 +15,8 @@ export type SellerAlert =
 export type LiveState = 'connecting' | 'live' | 'off';
 
 const RETRY_MS = [1_000, 3_000, 10_000, 30_000];
+/** Live alerts were off on the server (say, a Redis blip); ask again this often. */
+const OFF_RETRY_MS = 60_000;
 
 export function useLiveAlerts(onAlert: (alert: SellerAlert) => void): LiveState {
   const [state, setState] = useState<LiveState>('connecting');
@@ -38,14 +41,14 @@ export function useLiveAlerts(onAlert: (alert: SellerAlert) => void): LiveState 
     (async () => {
       while (!abort.signal.aborted) {
         setState((s) => (s === 'live' ? 'connecting' : s));
+        let off = false;
         try {
           for await (const frame of streamServerEvents<SellerAlert & { reason?: string }>('/vendor/alerts', {}, abort.signal)) {
             if (frame.event === 'ready') {
               attempt = 0;
               setState('live');
             } else if (frame.event === 'unavailable') {
-              setState('off');
-              return;
+              off = true;
             } else if (frame.event === 'new_order' || frame.event === 'order_cancelled') {
               // Delivery is at least once: the same alert twice shows once.
               const key = `${frame.event}:${frame.data.orderId}`;
@@ -58,6 +61,11 @@ export function useLiveAlerts(onAlert: (alert: SellerAlert) => void): LiveState 
           // Network blip or the server recycled the stream: fall through and reconnect.
         }
         if (abort.signal.aborted) return;
+        if (off) {
+          setState('off');
+          await wait(OFF_RETRY_MS);
+          continue;
+        }
         setState('connecting');
         await wait(RETRY_MS[Math.min(attempt++, RETRY_MS.length - 1)]!);
       }

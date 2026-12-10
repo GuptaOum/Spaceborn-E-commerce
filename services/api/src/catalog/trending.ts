@@ -39,6 +39,8 @@ export interface TrendingSignal {
   bucket: number;
   productId: string;
   score: number;
+  /** How many events this is: MIN_SIGNALS counts these, not the weighted score. */
+  signals: number;
 }
 
 /** Sums signals that share an area, bucket and product, so a batch becomes one row per key. */
@@ -47,8 +49,10 @@ export function mergeSignals(signals: TrendingSignal[]): TrendingSignal[] {
   for (const s of signals) {
     const key = `${s.cellLat}|${s.cellLng}|${s.bucket}|${s.productId}`;
     const prev = merged.get(key);
-    if (prev) prev.score += s.score;
-    else merged.set(key, { ...s });
+    if (prev) {
+      prev.score += s.score;
+      prev.signals += s.signals;
+    } else merged.set(key, { ...s });
   }
   return [...merged.values()];
 }
@@ -63,7 +67,7 @@ export function viewSignal(value: Record<string, unknown>, fallbackMs: number): 
   if (!finite(cell.lat) || !finite(cell.lng) || Math.abs(cell.lat as number) > 90 || Math.abs(cell.lng as number) > 180) return null;
   const at = Date.parse(String(value.at ?? ''));
   const c = cellOf(cell.lat as number, cell.lng as number);
-  return { cellLat: c.lat, cellLng: c.lng, bucket: bucketStart(Number.isNaN(at) ? fallbackMs : at), productId: value.productId, score: WEIGHTS.view };
+  return { cellLat: c.lat, cellLng: c.lng, bucket: bucketStart(Number.isNaN(at) ? fallbackMs : at), productId: value.productId, score: WEIGHTS.view, signals: 1 };
 }
 
 /** Turns paid orders into purchase signals at each order's delivery area. */
@@ -87,6 +91,7 @@ export async function purchaseSignals(db: Db, orders: { orderId: string; at: num
       bucket: bucketStart(when.get(r.order_id) ?? Date.now()),
       productId: r.product_id,
       score: WEIGHTS.purchase * Math.min(MAX_UNITS_COUNTED, Math.max(1, r.quantity)),
+      signals: 1,
     });
   }
   return out;
@@ -97,19 +102,21 @@ export async function addSignals(db: Db, signals: TrendingSignal[]) {
   const rows = mergeSignals(signals);
   if (rows.length === 0) return 0;
   const { rowCount } = await db.query(
-    `insert into trending_buckets (cell_lat, cell_lng, bucket_start, product_id, score)
-     select u.cell_lat, u.cell_lng, u.bucket_start, u.product_id, u.score
-       from unnest($1::numeric[], $2::numeric[], $3::timestamptz[], $4::uuid[], $5::int[])
-            as u(cell_lat, cell_lng, bucket_start, product_id, score)
+    `insert into trending_buckets (cell_lat, cell_lng, bucket_start, product_id, score, signals)
+     select u.cell_lat, u.cell_lng, u.bucket_start, u.product_id, u.score, u.signals
+       from unnest($1::numeric[], $2::numeric[], $3::timestamptz[], $4::uuid[], $5::int[], $6::int[])
+            as u(cell_lat, cell_lng, bucket_start, product_id, score, signals)
       where exists (select 1 from products p where p.id = u.product_id)
      on conflict (cell_lat, cell_lng, bucket_start, product_id)
-     do update set score = trending_buckets.score + excluded.score`,
+     do update set score = trending_buckets.score + excluded.score,
+                   signals = trending_buckets.signals + excluded.signals`,
     [
       rows.map((r) => r.cellLat),
       rows.map((r) => r.cellLng),
       rows.map((r) => new Date(r.bucket).toISOString()),
       rows.map((r) => r.productId),
       rows.map((r) => r.score),
+      rows.map((r) => r.signals),
     ],
   );
   return rowCount ?? 0;
@@ -127,13 +134,13 @@ export async function trendingNear(db: Db, lat: number, lng: number, limit: numb
   const { rows: heat } = await db.query<{ product_id: string; heat: number; signals: number }>(
     `select product_id,
             sum(score * power(0.5, extract(epoch from (now() - bucket_start)) / 60.0 / $4))::float8 as heat,
-            sum(score)::int as signals
+            sum(signals)::int as signals
        from trending_buckets
       where cell_lat between $1::numeric - $3::numeric and $1::numeric + $3::numeric
         and cell_lng between $2::numeric - $3::numeric and $2::numeric + $3::numeric
         and bucket_start > now() - make_interval(mins => $5)
       group by product_id
-     having sum(score) >= $6
+     having sum(signals) >= $6
       order by heat desc
       limit 100`,
     [cell.lat, cell.lng, CELL_DEGREES, HALF_LIFE_MINUTES, WINDOW_MINUTES, MIN_SIGNALS],

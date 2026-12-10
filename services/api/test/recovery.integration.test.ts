@@ -269,6 +269,45 @@ describe('print job delivery code', () => {
     expect(delivered.body.job.status).toBe('delivered');
     expect((await call(vendorTwo(), 'POST', `/v1/vendor/fab-jobs/${jobId}/handover-otp`, {})).status).toBe(409);
   });
+
+  it('cannot be guessed by burning codes and asking for new ones', async () => {
+    const jobId = await paidJob('rc-fab-guess');
+    for (const to of ['ready', 'out_for_delivery']) {
+      expect((await call(vendorTwo(), 'POST', `/v1/vendor/fab-jobs/${jobId}/transition`, { to })).status, to).toBe(200);
+    }
+    const resend = () => call(vendorTwo(), 'POST', `/v1/vendor/fab-jobs/${jobId}/handover-otp`, {});
+    const waitOut = () => db.pool.query(`update fab_jobs set handover_otp_sent_at = now() - interval '16 minutes' where id = $1`, [jobId]);
+    // The route's rate limiter allows five misses per job, so later burns are written directly.
+    const burn = () =>
+      db.pool.query(
+        `update fab_jobs set handover_otp = null, handover_otp_expires_at = null, handover_otp_attempts = 5, handover_otp_sent_at = now() where id = $1`,
+        [jobId],
+      );
+
+    // Five wrong guesses burn the code and start a 15-minute wait.
+    const { rows } = await db.pool.query<{ handover_otp: string }>('select handover_otp from fab_jobs where id = $1', [jobId]);
+    const wrong = rows[0]!.handover_otp === '0000' ? '0001' : '0000';
+    for (let i = 0; i < 5; i++) {
+      expect((await call(vendorTwo(), 'POST', `/v1/vendor/fab-jobs/${jobId}/transition`, { to: 'delivered', otp: wrong })).status).toBe(403);
+    }
+    const tooSoon = await resend();
+    expect(tooSoon.status).toBe(409);
+    expect(tooSoon.body.error.message).toMatch(/Too many wrong codes/);
+
+    // The first code plus two fresh ones, then support has to step in.
+    await waitOut();
+    expect((await resend()).status).toBe(200);
+    await burn();
+    await waitOut();
+    expect((await resend()).status).toBe(200);
+    await burn();
+    await waitOut();
+    const capped = await resend();
+    expect(capped.status).toBe(409);
+    expect(capped.body.error.message).toMatch(/too many delivery codes/);
+    // Off the road, so the suspension test below counts only its own work.
+    await db.pool.query(`update fab_jobs set status = 'delivered', delivered_at = now() where id = $1`, [jobId]);
+  });
 });
 
 describe('refunds that fail', () => {
@@ -308,6 +347,53 @@ describe('refunds that fail', () => {
     expect(payment.rows[0]).toEqual({ status: 'refunded', provider_refund_id: 'manual:UTR998877' });
     expect((await call(ADMIN, 'GET', '/v1/admin/refunds')).body.refunds.some((r: { id: number }) => r.id === ours.id)).toBe(false);
     expect((await call(ADMIN, 'POST', `/v1/admin/refunds/${ours.id}/settle`, { reference: 'UTR998877' })).status).toBe(404);
+  });
+});
+
+describe('a customer who pays twice', () => {
+  it('gets the second payment back, and the order can still be refunded in full later', async () => {
+    const placed = await order('rc-twice', [{ productId: productA, quantity: 1 }]);
+    const orderId: string = placed.body.order.id;
+    await pay('rc-twice', orderId);
+    // Mock payments never double-capture; make this one look like Razorpay's.
+    const { rows } = await db.pool.query<{ id: string; provider_order_id: string; amount_paise: number }>(
+      `update payments set provider = 'razorpay', provider_payment_id = 'pay_first' where order_id = $1
+        returning id, provider_order_id, amount_paise`,
+      [orderId],
+    );
+    const payment = rows[0]!;
+    const { markPaid } = await import('../src/orders/service.js');
+    const refunds = await import('../src/payments/refunds.js');
+    const duplicates = () =>
+      db.pool.query<{ payload: import('../src/payments/refunds.js').RefundRequest }>(
+        `select payload from outbox where topic = 'refund.requested' and payload->>'orderId' = $1 and payload->>'duplicate' = 'true'`,
+        [orderId],
+      );
+
+    // The first payment again (verify after the webhook) is not a duplicate.
+    expect(await markPaid(payment.provider_order_id, 'pay_first')).toMatchObject({ alreadyProcessed: true });
+    expect((await duplicates()).rows).toHaveLength(0);
+
+    // A second payment, reported by both the verify call and the webhook, is refunded once.
+    await markPaid(payment.provider_order_id, 'pay_second');
+    await markPaid(payment.provider_order_id, 'pay_second');
+    const queued = (await duplicates()).rows;
+    expect(queued).toHaveLength(1);
+    const request = queued[0]!.payload;
+    expect(request).toMatchObject({ paymentId: payment.id, providerPaymentId: 'pay_second', amountPaise: payment.amount_paise });
+
+    const owed = await refunds.refundOwed(db.pool, request);
+    expect(owed).toEqual({ reference: 'duplicate:pay_second', amount: payment.amount_paise });
+    await refunds.recordRefund(db.pool, payment.id, owed.reference, owed.amount, 'rfnd_dup');
+    expect((await refunds.refundOwed(db.pool, request)).amount).toBe(0);
+
+    // The order's own payment is untouched: still captured, still fully refundable.
+    const status = await db.pool.query<{ status: string }>('select status from payments where id = $1', [payment.id]);
+    expect(status.rows[0]!.status).toBe('captured');
+    const cancelRefund = { paymentId: payment.id, orderId, providerPaymentId: 'pay_first', amountPaise: payment.amount_paise };
+    expect((await refunds.refundOwed(db.pool, cancelRefund)).amount).toBe(payment.amount_paise);
+    const cleanup = await call(vendorTwo(), 'POST', `/v1/vendor/orders/${orderId}/transition`, { to: 'cancelled', reason: 'Test cleanup' });
+    expect(cleanup.status, JSON.stringify(cleanup.body)).toBe(200);
   });
 });
 

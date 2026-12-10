@@ -99,6 +99,8 @@ let subscriberConnecting: Promise<RedisClientType | null> | null = null;
 
 async function getSubscriber(): Promise<RedisClientType | null> {
   if (subscriber?.isOpen) return subscriber;
+  // The client stops retrying after a few tries; a new stream is the moment to try a fresh one.
+  if (!client?.isOpen) await connectCache();
   if (!client?.isOpen) return null;
   if (subscriberConnecting) return subscriberConnecting;
   subscriberConnecting = (async () => {

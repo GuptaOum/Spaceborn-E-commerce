@@ -95,14 +95,14 @@ describe('trending windows', () => {
   });
 
   it('merges a batch into one row per area, bucket and product', () => {
-    const base = { cellLat: 12.9, cellLng: 77.6, bucket: 0, productId: PRODUCT };
+    const base = { cellLat: 12.9, cellLng: 77.6, bucket: 0, productId: PRODUCT, signals: 1 };
     const merged = trending.mergeSignals([
       { ...base, score: 1 },
       { ...base, score: 5 },
       { ...base, bucket: trending.BUCKET_MS, score: 1 },
     ]);
     expect(merged).toHaveLength(2);
-    expect(merged.find((m) => m.bucket === 0)?.score).toBe(6);
+    expect(merged.find((m) => m.bucket === 0)).toMatchObject({ score: 6, signals: 2 });
   });
 });
 

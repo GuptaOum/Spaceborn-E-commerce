@@ -482,6 +482,44 @@ const placeOrderRow = (c: Db, id: string) =>
     .set({ status: 'placed', placedAt: sql`now()`, reservedUntil: null })
     .where(eq(orders.id, id));
 
+interface PaymentRow {
+  payment_id: string;
+  payment_status: string;
+  amount_paise: number;
+  provider: string;
+  provider_payment_id: string | null;
+}
+
+const PAYMENT_FOR_UPDATE = `select id as payment_id, status as payment_status, amount_paise, provider, provider_payment_id
+                              from payments where provider_order_id = $1 for update`;
+
+// Razorpay can capture a second payment against a provider order that is already paid (the customer
+// paid in two tabs). The first payment stays the order's; the second is refunded whole. Called with
+// the payment row locked, so the verify call and the webhook for the same capture queue it once.
+async function refundDuplicateCapture(
+  c: pg.PoolClient,
+  payment: PaymentRow,
+  providerPaymentId: string,
+  target: { orderId?: string | null; jobId?: string | null },
+) {
+  if (payment.provider !== 'razorpay' || !payment.provider_payment_id || payment.provider_payment_id === providerPaymentId) return;
+  const queued = await c.query(
+    `select 1 from outbox
+      where topic = 'refund.requested' and payload->>'duplicate' = 'true' and payload->>'providerPaymentId' = $1
+      limit 1`,
+    [providerPaymentId],
+  );
+  if (queued.rowCount) return;
+  await enqueue(c, 'refund.requested', {
+    paymentId: payment.payment_id,
+    ...(target.jobId ? { jobId: target.jobId } : { orderId: target.orderId ?? null }),
+    providerPaymentId,
+    amountPaise: Number(payment.amount_paise),
+    duplicate: true,
+  });
+  logger.warn({ ...target, providerPaymentId }, 'second payment captured for an already paid order, refund queued');
+}
+
 export async function markPaid(providerOrderId: string, providerPaymentId: string) {
   return withTransaction(async (c) => {
     const [target] = await ormFor(c)
@@ -496,12 +534,10 @@ export async function markPaid(providerOrderId: string, providerPaymentId: strin
         'select id, status from orders where checkout_id = $1 order by id for update',
         [checkoutId],
       );
-      const { rows: paymentRows } = await c.query(
-        'select id as payment_id, status as payment_status, amount_paise from payments where provider_order_id = $1 for update',
-        [providerOrderId],
-      );
-      const payment = paymentRows[0];
+      const { rows: paymentRows } = await c.query<PaymentRow>(PAYMENT_FOR_UPDATE, [providerOrderId]);
+      const payment = paymentRows[0]!;
       if (payment.payment_status !== 'created' && payment.payment_status !== 'failed') {
+        await refundDuplicateCapture(c, payment, providerPaymentId, { orderId: orders.rows[0]?.id ?? null });
         return { orderId: orders.rows[0]?.id ?? checkoutId, alreadyProcessed: true };
       }
       const system: ActorContext = { role: 'system', uid: null };
@@ -528,12 +564,11 @@ export async function markPaid(providerOrderId: string, providerPaymentId: strin
     const parent = fabJobId
       ? await c.query('select status from fab_jobs where id = $1 for update', [fabJobId])
       : await c.query('select status from orders where id = $1 for update', [targetOrderId]);
-    const { rows: paymentRows } = await c.query(
-      'select id as payment_id, status as payment_status, amount_paise from payments where provider_order_id = $1 for update',
-      [providerOrderId],
-    );
-    const row = { ...paymentRows[0], order_id: targetOrderId, order_status: parent.rows[0]?.status };
+    const { rows: paymentRows } = await c.query<PaymentRow>(PAYMENT_FOR_UPDATE, [providerOrderId]);
+    // order_id is only read below the fab branch, where the payment belongs to a single order.
+    const row = { ...paymentRows[0]!, order_id: targetOrderId as string, order_status: parent.rows[0]?.status };
     if (row.payment_status !== 'created' && row.payment_status !== 'failed') {
+      await refundDuplicateCapture(c, row, providerPaymentId, fabJobId ? { jobId: fabJobId } : { orderId: targetOrderId });
       return { orderId: (targetOrderId ?? fabJobId) as string, alreadyProcessed: true };
     }
 

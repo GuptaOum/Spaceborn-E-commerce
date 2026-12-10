@@ -112,8 +112,8 @@ describe('trending near you', () => {
     const { trending: list } = await trending.trendingNear(db.pool, KORAMANGALA.latitude, KORAMANGALA.longitude, 12);
     expect(list[0]?.id).toBe(productId);
     // Same five-minute bucket and area: one row holding the sum.
-    const rows = await db.pool.query('select score from trending_buckets where product_id = $1', [productId]);
-    expect(rows.rows).toEqual([{ score: 3 }]);
+    const rows = await db.pool.query('select score, signals from trending_buckets where product_id = $1', [productId]);
+    expect(rows.rows).toEqual([{ score: 3, signals: 3 }]);
 
     // Far away (Pune) the Bengaluru views do not count.
     expect((await trending.trendingNear(db.pool, 18.52, 73.85, 12)).trending).toHaveLength(0);
@@ -125,11 +125,17 @@ describe('trending near you', () => {
     const signals = await trending.purchaseSignals(db.pool, [{ orderId, at: Date.now() }]);
     expect(signals).toHaveLength(1);
     // Four units count as three: one big order does not decide the shelf.
-    expect(signals[0]).toMatchObject({ cellLat: 12.9, cellLng: 77.6, productId, score: trending.WEIGHTS.purchase * 3 });
+    expect(signals[0]).toMatchObject({ cellLat: 12.9, cellLng: 77.6, productId, score: trending.WEIGHTS.purchase * 3, signals: 1 });
     const ghost = { ...signals[0]!, productId: '99999999-9999-4999-8999-999999999999' };
     expect(await trending.addSignals(db.pool, [...signals, ghost])).toBe(1);
 
-    const res = await call(null, 'GET', `/v1/catalog/trending?lat=${KORAMANGALA.latitude}&lng=${KORAMANGALA.longitude}`);
+    // One shopper's purchase outweighs three views, but it is still one signal: not trending yet.
+    const trendingHere = () => call(null, 'GET', `/v1/catalog/trending?lat=${KORAMANGALA.latitude}&lng=${KORAMANGALA.longitude}`);
+    expect((await trendingHere()).body.trending).toHaveLength(0);
+
+    const view = () => trending.viewSignal(trending.productViewEvent(productId, KORAMANGALA.latitude, KORAMANGALA.longitude).value, Date.now())!;
+    await trending.addSignals(db.pool, [view(), view()]);
+    const res = await trendingHere();
     expect(res.status).toBe(200);
     expect(res.body.trending[0].id).toBe(productId);
     expect(res.body.windowMinutes).toBe(trending.WINDOW_MINUTES);
@@ -137,7 +143,7 @@ describe('trending near you', () => {
 
   it('old buckets are pruned', async () => {
     await db.pool.query(
-      `insert into trending_buckets (cell_lat, cell_lng, bucket_start, product_id, score) values (12.9, 77.6, now() - interval '5 hours', $1, 4)`,
+      `insert into trending_buckets (cell_lat, cell_lng, bucket_start, product_id, score, signals) values (12.9, 77.6, now() - interval '5 hours', $1, 4, 4)`,
       [productId],
     );
     expect(await trending.pruneTrending(db.pool)).toBeGreaterThanOrEqual(1);
