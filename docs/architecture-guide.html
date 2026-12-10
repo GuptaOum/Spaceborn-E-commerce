@@ -221,11 +221,14 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <section class="band" id="run">
 <h2>Running it</h2>
 <p>All AWS infrastructure is Terraform in <code>terraform/</code>; one script drives it.</p>
-<pre>bash ops/spaceborn.sh up        # build images, create everything, migrate, seed
-bash ops/spaceborn.sh deploy    # roll out new images
-bash ops/spaceborn.sh test      # run 132 API tests on CodeBuild against real Postgres
-bash ops/spaceborn.sh tunnel    # open the admin panel through SSM
+<pre>bash ops/spaceborn.sh up                 # build images, create everything, migrate, seed catalog and demo orders
+bash ops/spaceborn.sh deploy             # roll out new images
+bash ops/spaceborn.sh test               # run the API tests on CodeBuild against real Postgres
+bash ops/spaceborn.sh demo-orders EMAIL  # give your own account an order history for personal shelves
+bash ops/spaceborn.sh demo-check         # probe the live stack, then print the click-through checklist
+bash ops/spaceborn.sh tunnel             # open the admin panel through SSM
 bash down.sh                    # tear everything down except the image repositories</pre>
+<p><strong>Demo data.</strong> The seed places 120 delivered orders for 24 demo shoppers who follow a few buying habits (boards with sensors, motors with power), so recommendations show real &ldquo;bought together&rdquo; patterns on a fresh stack. Orders feed the recommender directly, never through Kafka, so nothing is counted twice. Before a demo, follow <code>ops/DEMO-CHECKLIST.md</code>: bring it up, run the tests, click through as shopper, seller and admin, take screenshots, tear it down.</p>
 <p>Locally, <code>npm run dev:api</code>, <code>dev:worker</code>, <code>dev:storefront</code>, <code>dev:vendor</code> and <code>dev:admin</code> start each part. CloudFront is written in Terraform but switched off until AWS verifies the account.</p>
 </section>
 </body>
