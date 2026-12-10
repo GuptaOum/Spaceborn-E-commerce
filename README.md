@@ -179,6 +179,7 @@ Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unl
 
 - The shop delivers its own orders. After dispatch the rider's phone shares its position and the customer follows it on the order page.
 - The handover code is made at the door, expires, and locks after repeated wrong guesses.
+- Signed-in shoppers get personal shelves, like a quick-commerce app: "Buy again" and "Recommended for you" on the home page and "You might have missed" in the cart. Each card says why it was picked, shows the delivery time and has a one-tap Add that becomes a −/+ stepper.
 - Sellers see unmet copilot searches inside their delivery radius.
 - A fabrication upload can show an instant estimate; the maker sends the real quote and the customer pays only after accepting it.
 - Listed prices are what checkout charges. There is no volume discount and no GST tax invoice yet.
