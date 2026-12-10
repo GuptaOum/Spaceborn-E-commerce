@@ -133,16 +133,23 @@ locals {
   db_secret_arn  = aws_db_instance.main.master_user_secret[0].secret_arn
   app_secret_arn = aws_secretsmanager_secret.app.arn
 
+  # Long-running services reach Postgres through RDS Proxy when it is on (rds_proxy.tf). The proxy
+  # sets statement_timeout on its own connections, so the client must not set it and pin itself.
+  db_app_host          = var.enable_rds_proxy ? aws_db_proxy.main[0].endpoint : aws_db_instance.main.address
+  db_statement_timeout = var.enable_rds_proxy ? "0" : "10000"
+
   backend_environment = concat([
     { name = "NODE_ENV", value = "production" },
     { name = "PORT", value = "4000" },
     { name = "AWS_REGION", value = var.aws_region },
-    { name = "DB_HOST", value = aws_db_instance.main.address },
+    { name = "DB_HOST", value = local.db_app_host },
+    { name = "DB_STATEMENT_TIMEOUT_MS", value = local.db_statement_timeout },
     { name = "DB_PORT", value = tostring(aws_db_instance.main.port) },
     { name = "DB_NAME", value = aws_db_instance.main.db_name },
     { name = "DB_SSL", value = "require" },
     { name = "FIREBASE_PROJECT_ID", value = var.firebase_project_id },
-    { name = "DB_SSL_CA_PATH", value = "/etc/ssl/certs/rds-global-bundle.pem" },
+    # RDS certificates plus Amazon Root CA 1, which signs the proxy's certificate.
+    { name = "DB_SSL_CA_PATH", value = "/etc/ssl/certs/db-ca-bundle.pem" },
     { name = "UPLOADS_BUCKET", value = aws_s3_bucket.uploads.bucket },
     { name = "BEDROCK_TEXT_MODEL", value = "amazon.titan-embed-text-v2:0" },
     { name = "BEDROCK_IMAGE_MODEL", value = "amazon.titan-embed-image-v1" },
@@ -155,6 +162,12 @@ locals {
     { name = "VENDOR_ORIGIN", value = local.vendor_origin },
     { name = "REDIS_URL", value = "redis://${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379" },
   ], local.streams_backend_environment)
+
+  # Migrations and seeds hold a session-level advisory lock, so they go straight to the instance.
+  migrate_environment = [for e in local.backend_environment :
+    e.name == "DB_HOST" ? { name = "DB_HOST", value = aws_db_instance.main.address } :
+    e.name == "DB_STATEMENT_TIMEOUT_MS" ? { name = "DB_STATEMENT_TIMEOUT_MS", value = "0" } : e
+  ]
 
   backend_secrets = concat([
     { name = "DB_USER", valueFrom = "${local.db_secret_arn}:username::" },
@@ -339,7 +352,7 @@ resource "aws_ecs_task_definition" "migrate" {
     image       = local.image["api"]
     essential   = true
     command     = ["node", "dist/db/migrate.js"]
-    environment = local.backend_environment
+    environment = local.migrate_environment
     secrets     = local.backend_secrets
     logConfiguration = {
       logDriver = "awslogs"

@@ -34,6 +34,8 @@ const schema = z.object({
   DB_SSL: z.enum(['disable', 'require']).default('disable'),
   DB_SSL_CA_PATH: z.string().optional(),
   DB_POOL_MAX: z.coerce.number().int().default(10),
+  /** 0 leaves it to the server; behind RDS Proxy the proxy sets it, as a client setting would pin connections. */
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(0).default(10_000),
   FIREBASE_PROJECT_ID: z.string().min(1),
   FIREBASE_SERVICE_ACCOUNT_JSON: z.string().optional().transform(unset),
   RAZORPAY_KEY_ID: z.string().optional().transform(unset),

@@ -22,7 +22,7 @@ export const pool = new pg.Pool({
   max: config.DB_POOL_MAX,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
-  statement_timeout: 10_000,
+  ...(config.DB_STATEMENT_TIMEOUT_MS > 0 && { statement_timeout: config.DB_STATEMENT_TIMEOUT_MS }),
 });
 
 pool.on('error', (err) => logger.error({ err }, 'idle postgres client error'));

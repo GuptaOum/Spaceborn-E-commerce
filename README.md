@@ -91,6 +91,7 @@ flowchart TD
 | Compute | ECS Fargate | Runs the apps, the API and the worker in private subnets with no public IPs. |
 | Admin | Internal ALB + SSM bastion | The admin panel is not reachable from the internet; `ops/spaceborn.sh tunnel` opens it through AWS SSM. No SSH, no port 22. |
 | Database | RDS PostgreSQL 16 + pgvector | Orders, catalog, stock and product embeddings. Multi-AZ is a Terraform switch (`db_multi_az`). |
+| Connection pool | RDS Proxy | Shares a small set of warm database connections across every API and worker task, and rides out a Multi-AZ failover. Migrations connect directly. Switch: `enable_rds_proxy`. |
 | Cache | ElastiCache Redis | Catalog cache and rate limits. |
 | Worker | Outbox poller | Sends handover codes through SES and makes Razorpay refunds, outside the checkout request. |
 | AI | Copilot and CAD worker | The copilot answers product questions; the CAD worker measures an uploaded file and suggests a price the maker confirms. |

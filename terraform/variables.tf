@@ -89,6 +89,18 @@ variable "db_multi_az" {
   default = true
 }
 
+variable "enable_rds_proxy" {
+  description = "Put RDS Proxy between the services and PostgreSQL for connection pooling and faster failover."
+  type        = bool
+  default     = true
+}
+
+variable "db_proxy_max_connections_percent" {
+  description = "Share of the instance's max_connections the proxy may open. The rest is left for migrations and the bastion."
+  type        = number
+  default     = 80
+}
+
 variable "db_backup_retention_days" {
   type    = number
   default = 7
