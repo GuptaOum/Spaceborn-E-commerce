@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type pg from 'pg';
 import { config } from '../config.js';
 import { and, asc, eq, inArray, lt, ne, or, sql } from 'drizzle-orm';
+import { asActor, withActor } from '../db/actor.js';
 import { ormFor } from '../db/orm.js';
 import { pool, withTransaction, type Db } from '../db/pool.js';
 import { checkouts, orderItems, orders, orderStatusHistory, payments, stores } from '../db/schema.js';
@@ -80,6 +81,15 @@ const withoutStore = (order: OrderView): OrderView => {
 };
 
 export async function getOrder(db: Db, orderId: string, viewer: ActorContext): Promise<OrderView> {
+  // A customer or vendor read on the shared pool runs under their identity, so row-level security
+  // also keeps other people's orders out. Inside a caller's transaction, the caller set it already.
+  if (db === pool && (viewer.role === 'customer' || viewer.role === 'vendor')) {
+    return withActor(viewer, (c) => getOrderAs(c, orderId, viewer));
+  }
+  return getOrderAs(db, orderId, viewer);
+}
+
+async function getOrderAs(db: Db, orderId: string, viewer: ActorContext): Promise<OrderView> {
   const { rows } = await db.query<OrderView>(`${ORDER_SELECT} where o.id = $1`, [orderId]);
   const order = rows[0];
   if (!order || !canView(order, viewer)) throw notFound('Order not found');
@@ -109,7 +119,7 @@ export async function listCustomerOrders(customerId: string, limit: number, offs
   // A split checkout is shown as one purchase, so every delivery of a listed checkout comes along
   // even when the page limit would have cut the group in half. The next page may repeat a sibling;
   // the client keeps one copy per order id.
-  const { rows } = await pool.query<OrderView>(
+  const { rows } = await withActor({ role: 'customer', uid: customerId }, (c) => c.query<OrderView>(
     `with page as (
        select id, checkout_id from orders where customer_id = $1 order by created_at desc, id desc limit $2 offset $3
      )
@@ -119,17 +129,17 @@ export async function listCustomerOrders(customerId: string, limit: number, offs
              or o.checkout_id in (select checkout_id from page where checkout_id is not null))
       order by o.created_at desc, o.id desc`,
     [customerId, limit, offset],
-  );
+  ));
   return rows.map(withoutStore);
 }
 
 export async function listStoreOrders(storeId: string, statuses: OrderStatus[] | null, limit: number, offset = 0) {
-  const { rows } = await pool.query<OrderView>(
+  const { rows } = await withActor({ role: 'vendor', uid: null, storeId }, (c) => c.query<OrderView>(
     `${ORDER_SELECT}
       where o.store_id = $1 and o.status <> 'pending_payment' and ($2::order_status[] is null or o.status = any($2))
       order by o.created_at desc, o.id desc limit $3 offset $4`,
     [storeId, statuses, limit, offset],
-  );
+  ));
   return rows.map(withoutOtp);
 }
 
@@ -574,6 +584,7 @@ export interface TransitionInput {
 
 export async function transitionOrder(input: TransitionInput, db?: pg.PoolClient) {
   const run = async (c: pg.PoolClient) => {
+    await asActor(c, input.actor);
     const { rows } = await c.query(
       `select o.id, o.status, o.customer_id, o.store_id, o.handover_otp, o.grand_total, o.checkout_id,
               (o.handover_otp_expires_at > now()) as otp_live,
@@ -693,7 +704,7 @@ export interface HandoverOtpReceipt {
 // live, a resend repeats that same code. A new code is minted only when there is none or it has
 // expired. The vendor never sees the code; the customer reads it back to them.
 export async function requestHandoverOtp(orderId: string, actor: ActorContext): Promise<HandoverOtpReceipt> {
-  return withTransaction(async (c) => {
+  return withActor(actor, async (c) => {
     const { rows } = await c.query<{
       id: string;
       status: OrderStatus;
@@ -789,7 +800,7 @@ export async function expireReservations(batchSize = 50): Promise<number> {
 // paying for what is left would charge for the cancelled delivery as well.
 export async function cancelForCustomer(orderId: string, customerId: string, reason: string) {
   const actor: ActorContext = { role: 'customer', uid: customerId };
-  return withTransaction(async (c) => {
+  return withActor(actor, async (c) => {
     const orm = ormFor(c);
     const [order] = await orm
       .select({ status: orders.status, checkoutId: orders.checkoutId })

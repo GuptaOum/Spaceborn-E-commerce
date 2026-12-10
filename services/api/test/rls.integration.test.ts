@@ -1,0 +1,132 @@
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startTestDb } from './testdb.js';
+
+// Row-level security on orders and payments (migration 018). These tests talk to Postgres directly
+// under an actor, the way the API does, so they prove the database refuses rows even when a query
+// has no WHERE clause of its own.
+
+let testDb: Awaited<ReturnType<typeof startTestDb>>;
+let server: Server;
+let base: string;
+let db: typeof import('../src/db/pool.js');
+let actor: typeof import('../src/db/actor.js');
+let bengaluruStore: string;
+let puneStore: string;
+let productId: string;
+let orderA: string;
+let orderB: string;
+
+const address = {
+  fullName: 'Asha Rao', phone: '9876543210', line1: '12 Main Road', city: 'Bengaluru', pincode: '560034',
+  latitude: 12.9345, longitude: 77.6268,
+};
+
+let keyCounter = 0;
+async function place(customer: string) {
+  const res = await fetch(`${base}/v1/orders`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Dev ${customer}:customer`,
+      'Content-Type': 'application/json',
+      'Idempotency-Key': `rls-${Date.now()}-${keyCounter++}`,
+    },
+    body: JSON.stringify({ items: [{ productId, quantity: 1 }], address }),
+  });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { order: { id: string } }).order.id;
+}
+
+// The test container connects as a Postgres superuser, and superusers skip row-level security
+// entirely. On RDS the app user is not a true superuser, so the policies apply to it. Here each
+// check switches to an ordinary role for its transaction, so it exercises the policies themselves.
+const asApp = <T>(who: import('../src/db/actor.js').DbActor, fn: (c: import('pg').PoolClient) => Promise<T>) =>
+  actor.withActor(who, async (c) => {
+    await c.query('set local role rls_app');
+    return fn(c);
+  });
+
+/** Runs one query as `who` and returns the order ids it can see. */
+const visibleOrders = (who: import('../src/db/actor.js').DbActor) =>
+  asApp(who, async (c) => (await c.query<{ id: string }>('select id from orders')).rows.map((r) => r.id));
+
+/** Payments belong to a checkout, so this counts the ones `who` can see. */
+const visiblePayments = (who: import('../src/db/actor.js').DbActor) =>
+  asApp(who, async (c) => (await c.query('select id from payments')).rowCount ?? 0);
+
+beforeAll(async () => {
+  testDb = await startTestDb('spaceborn_rls', 54334, 'rls');
+  db = await import('../src/db/pool.js');
+  await (await import('../src/db/migrate.js')).migrate();
+  await (await import('../src/db/seed.js')).seed();
+  actor = await import('../src/db/actor.js');
+  await db.pool.query(`do $$ begin
+    if not exists (select 1 from pg_roles where rolname = 'rls_app') then create role rls_app nologin; end if;
+  end $$`);
+  await db.pool.query('grant usage on schema public to rls_app');
+  await db.pool.query('grant select, insert, update, delete on all tables in schema public to rls_app');
+
+  const stores = await db.pool.query<{ id: string; owner_id: string }>('select id, owner_id from stores');
+  bengaluruStore = stores.rows.find((s) => s.owner_id === 'seed-vendor-bengaluru')!.id;
+  puneStore = stores.rows.find((s) => s.owner_id === 'seed-vendor-pune')!.id;
+  const product = await db.pool.query<{ product_id: string }>(
+    'select product_id from inventory where store_id = $1 order by product_id limit 1',
+    [bengaluruStore],
+  );
+  productId = product.rows[0]!.product_id;
+
+  const { createApp } = await import('../src/app.js');
+  server = createApp().listen(0);
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  orderA = await place('rls-a');
+  orderB = await place('rls-b');
+}, 180_000);
+
+afterAll(async () => {
+  server?.close();
+  await db?.pool.end();
+  await testDb?.stop();
+}, 60_000);
+
+describe('row-level security on orders and payments', () => {
+  it('shows a customer only their own orders and payments', async () => {
+    const seen = await visibleOrders({ role: 'customer', uid: 'rls-a' });
+    expect(seen).toContain(orderA);
+    expect(seen).not.toContain(orderB);
+    expect(await visiblePayments({ role: 'customer', uid: 'rls-a' })).toBe(1);
+    expect(await visiblePayments({ role: 'system', uid: null })).toBe(2);
+  });
+
+  it('shows a vendor only its own store’s orders', async () => {
+    expect(await visibleOrders({ role: 'vendor', uid: null, storeId: bengaluruStore })).toEqual(
+      expect.arrayContaining([orderA, orderB]),
+    );
+    expect(await visibleOrders({ role: 'vendor', uid: null, storeId: puneStore })).toEqual([]);
+    expect(await visiblePayments({ role: 'vendor', uid: null, storeId: puneStore })).toBe(0);
+  });
+
+  it('refuses to let a customer change someone else’s order', async () => {
+    const changed = await asApp({ role: 'customer', uid: 'rls-a' }, async (c) =>
+      (await c.query(`update orders set cancel_reason = 'hijacked' where id = $1`, [orderB])).rowCount,
+    );
+    expect(changed).toBe(0);
+  });
+
+  it('keeps full access for the system and admins, and does not leak a setting to the next query', async () => {
+    expect(await visibleOrders({ role: 'system', uid: null })).toEqual(expect.arrayContaining([orderA, orderB]));
+    expect(await visibleOrders({ role: 'admin', uid: 'some-admin' })).toEqual(expect.arrayContaining([orderA, orderB]));
+    await visibleOrders({ role: 'customer', uid: 'rls-a' });
+    // A plain pool query names nobody, so it is the system again.
+    const all = await db.pool.query<{ id: string }>('select id from orders');
+    expect(all.rows.map((r) => r.id)).toEqual(expect.arrayContaining([orderA, orderB]));
+  });
+
+  it('still lets each customer read their own order through the API', async () => {
+    const res = await fetch(`${base}/v1/orders/${orderA}`, { headers: { Authorization: 'Dev rls-b:customer' } });
+    expect(res.status).toBe(404);
+    const own = await fetch(`${base}/v1/orders/${orderA}`, { headers: { Authorization: 'Dev rls-a:customer' } });
+    expect(own.status).toBe(200);
+  });
+});
