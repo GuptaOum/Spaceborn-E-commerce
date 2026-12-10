@@ -20,6 +20,8 @@ Everything runs in AWS `ap-south-1` (Mumbai). Only the load balancer is public; 
 
 ![Spaceborn production architecture](docs/architecture.svg)
 
+For a full walkthrough of every service, the outbox and one order end to end, open [docs/architecture-guide.html](docs/architecture-guide.html) in a browser.
+
 ```mermaid
 flowchart TD
     %% Styling

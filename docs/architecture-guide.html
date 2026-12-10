@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spaceborn architecture guide</title>
+<meta name="claude:search" content="A one-page architecture guide to the Spaceborn quick-commerce platform. A large system diagram shows every service, store and queue, followed by a step-by-step walk through one order, a service directory, and the security layers. Reads like an engineering onboarding handbook or a system design poster.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm engineering handbook for someone new to the codebase.
+   IDEA: a system map pinned on the wall of an operations room.
+   PICTURE: one full-width diagram of every service, store, queue and arrow.
+   COLOUR and TYPE: night desk, plum-black ground, white text, rose for the order's path; Inter Tight and Inter.
+   LAYOUT: title, the map, then the order walk-through, service directory, data, security, running it. */
+:root{color-scheme:dark;--bg:#1a0f1f;--ink:#f4eef6;--mute:#b9a9c4;--line:#5b4868;--box:#26172d;--rose:#ff8fa3;--dusk:#8f7aa8}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;line-height:1.05;text-wrap:balance;margin:0 0 14px}
+h1{font-weight:300;font-size:clamp(34px,5vw,52px)}
+h2{font-weight:600;font-size:clamp(24px,3vw,32px);margin-top:8px}
+h3{font-size:17px;margin:0 0 4px}
+p{max-width:70ch;margin:0 0 14px}
+.lede{color:var(--mute);font-size:17px}
+.scroll{overflow-x:auto;display:flex;gap:18px;padding:12px 0;font-size:14px}
+.scroll a{flex:none;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--line);padding:6px 0}
+.scroll a:hover,.scroll a:focus-visible{border-color:var(--rose);outline:none}
+figure{margin:18px 0 0}
+.map{width:100%;height:auto;display:block;color:var(--ink)}
+figcaption{color:var(--mute);font-size:14px;margin-top:10px;max-width:80ch}
+.key{display:flex;flex-wrap:wrap;gap:18px;font-size:14px;color:var(--mute);margin-top:12px}
+.key span::before{content:"";display:inline-block;width:26px;height:0;border-top:2px solid var(--ink);vertical-align:middle;margin-right:8px}
+.key .tx::before{border-top:4px solid var(--rose)}.key .op::before{border-top:2px dashed var(--dusk)}
+ol.steps{list-style:none;padding:0;margin:0;display:grid;gap:14px;counter-reset:s}
+ol.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;align-items:start}
+ol.steps li::before{content:counter(s);font:600 20px "Inter Tight";width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--rose);color:#1a0f1f}
+ol.steps p{margin:0;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600}
+td:first-child{font-weight:600;white-space:nowrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:22px}
+.grid div{border-top:2px solid var(--line);padding-top:12px}
+.grid p{color:var(--mute);margin:0}
+code{font-size:14px;color:var(--rose);overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute);font-weight:400}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band">
+<h1>How Spaceborn works, end to end</h1>
+<p class="lede">Every service, data store and queue in one picture, then one order followed through all of them. Everything runs in AWS Mumbai (<code>ap-south-1</code>); only the load balancer faces the internet.</p>
+<nav class="scroll" aria-label="Sections"><a href="#map">System map</a><a href="#order">Follow one order</a><a href="#services">Every service</a><a href="#data">Where data lives</a><a href="#security">Security layers</a><a href="#run">Running it</a></nav>
+</header>
+
+<section class="band" id="map" style="padding-top:0">
+<figure>
+<svg class="map" viewBox="0 0 1240 720" role="img" aria-label="Spaceborn architecture: users reach a public load balancer, which sends traffic to the storefront, Seller Hub and API. The API writes each order and its outbox event to PostgreSQL in one transaction. An outbox worker reads the outbox, sends email through SES, makes Razorpay refunds, queues CAD jobs to a Python Celery worker through Redis, and relays events to Kafka on MSK, where a consumer builds admin insights. Admins reach a private admin panel through an internal load balancer and SSM.">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+<marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff8fa3"/></marker>
+</defs>
+<g font-family="Inter,sans-serif" font-size="12" fill="#b9a9c4">
+<text x="20" y="22">USERS</text><text x="200" y="22">FRONT DOOR</text><text x="410" y="22">APPS (PRIVATE SUBNETS)</text><text x="650" y="22">BACKGROUND WORK</text><text x="890" y="22">DATA</text><text x="1090" y="22">OUTSIDE SERVICES</text>
+</g>
+<g fill="none" stroke="currentColor" stroke-width="1.6">
+<path d="M150 98H175V205H200" marker-end="url(#a)"/>
+<path d="M150 225H200" marker-end="url(#a)"/>
+<path d="M150 668H200" marker-end="url(#a)"/>
+<path d="M350 668H410" marker-end="url(#a)"/>
+<path d="M350 200H380V68H410" marker-end="url(#a)"/>
+<path d="M350 212H392V158H410" marker-end="url(#a)"/>
+<path d="M350 232H385V300H410" marker-end="url(#a)"/>
+<path d="M565 640V362" marker-end="url(#a)"/>
+<path d="M480 360V438" marker-end="url(#a)"/>
+<path d="M580 295H620V145H890" marker-end="url(#a)"/>
+<path d="M580 350H605V668H890" marker-end="url(#a)"/>
+<path d="M760 266V298H890" marker-start="url(#a)"/>
+<path d="M800 210V166H890" marker-end="url(#a)"/>
+<path d="M890 178H870V388H822" marker-end="url(#a)"/>
+<path d="M820 222H1090" marker-end="url(#a)"/>
+<path d="M820 250H1075V318H1090" marker-end="url(#a)"/>
+<path d="M650 250H630V458H970V498" marker-end="url(#a)"/>
+<path d="M890 528H822" marker-end="url(#a)"/>
+<path d="M820 515H850V345H888" marker-end="url(#a)"/>
+<path d="M1160 190V172" stroke="none"/>
+</g>
+<path d="M150 68H200" fill="none" stroke="#8f7aa8" stroke-width="1.6" stroke-dasharray="5 5"/>
+<path d="M275 96V188" fill="none" stroke="#8f7aa8" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#a)"/>
+<path d="M580 330H888" fill="none" stroke="#ff8fa3" stroke-width="4" marker-end="url(#r)"/>
+<g font-family="Inter,sans-serif" font-size="11.5" fill="#b9a9c4">
+<text x="388" y="62" text-anchor="end">shop</text>
+<text x="398" y="152" text-anchor="end">sellers</text>
+<text x="398" y="296" text-anchor="end">/v1/*</text>
+<text x="558" y="580" text-anchor="end">/v1/admin</text>
+<text x="488" y="410">chat</text>
+<text x="700" y="139">cache, rate limits</text>
+<text x="735" y="356" text-anchor="middle" fill="#ff8fa3">order + outbox row, one transaction</text>
+<text x="780" y="290">polls, skip locked</text>
+<text x="812" y="160">Celery task</text>
+<text x="876" y="376">takes task</text>
+<text x="960" y="216" text-anchor="middle">refunds</text>
+<text x="960" y="244" text-anchor="middle">emails</text>
+<text x="800" y="452" text-anchor="middle">relay events</text>
+<text x="858" y="545">reads</text>
+<text x="742" y="662" text-anchor="middle">pre-signed upload URLs</text>
+<text x="856" y="440" transform="rotate(-90 856 440)">insights tables</text>
+</g>
+<g font-family="Inter,sans-serif">
+<g fill="#26172d" stroke="#5b4868" stroke-width="1.4">
+<rect x="20" y="70" width="130" height="56" rx="8"/><rect x="20" y="197" width="130" height="56" rx="8"/><rect x="20" y="640" width="130" height="56" rx="8"/>
+<rect x="200" y="40" width="150" height="56" rx="8" stroke="#8f7aa8" stroke-dasharray="5 4"/><rect x="200" y="190" width="150" height="56" rx="8"/><rect x="200" y="640" width="150" height="56" rx="8"/>
+<rect x="410" y="40" width="170" height="56" rx="8"/><rect x="410" y="130" width="170" height="56" rx="8"/><rect x="410" y="440" width="140" height="56" rx="8"/><rect x="410" y="640" width="170" height="56" rx="8"/>
+<rect x="650" y="210" width="170" height="56" rx="8"/><rect x="650" y="360" width="170" height="56" rx="8"/><rect x="650" y="500" width="170" height="56" rx="8"/>
+<rect x="890" y="130" width="160" height="56" rx="8"/><rect x="890" y="500" width="160" height="56" rx="8"/><rect x="890" y="640" width="160" height="56" rx="8"/>
+<rect x="1090" y="194" width="140" height="56" rx="8"/><rect x="1090" y="290" width="140" height="56" rx="8"/>
+</g>
+<rect x="410" y="280" width="170" height="80" rx="8" fill="#3a1d33" stroke="#ff8fa3" stroke-width="2"/>
+<rect x="890" y="280" width="160" height="80" rx="8" fill="#3a1d33" stroke="#ff8fa3" stroke-width="2"/>
+<g font-size="14" font-weight="600" fill="#f4eef6">
+<text x="32" y="94">Shopper</text><text x="32" y="221">Seller, rider</text><text x="32" y="664">Admin</text>
+<text x="212" y="64">CloudFront</text><text x="212" y="214">Public ALB</text><text x="212" y="664">Internal ALB</text>
+<text x="422" y="64">Storefront</text><text x="422" y="154">Seller Hub</text><text x="422" y="306" font-size="16">API</text><text x="422" y="464">Copilot</text><text x="422" y="664">Admin panel</text>
+<text x="662" y="234">Outbox worker</text><text x="662" y="384">CAD worker</text><text x="662" y="524">Kafka consumer</text>
+<text x="902" y="154">Redis</text><text x="902" y="306" font-size="16">PostgreSQL 16</text><text x="902" y="524">Kafka (MSK)</text><text x="902" y="664">S3 uploads</text>
+<text x="1102" y="218">Razorpay</text><text x="1102" y="314">Amazon SES</text>
+</g>
+<g font-size="11.5" fill="#b9a9c4">
+<text x="32" y="114">browser, phone</text><text x="32" y="241">Seller Hub</text><text x="32" y="684">SSM session</text>
+<text x="212" y="84">optional, off for now</text><text x="212" y="234">/v1/admin* → 403</text><text x="212" y="684">via SSM bastion</text>
+<text x="422" y="84">Next.js 16</text><text x="422" y="174">Next.js 16</text><text x="422" y="326">Express, Firebase tokens,</text><text x="422" y="342">Drizzle, row-level security</text><text x="422" y="484">Python, Bedrock</text><text x="422" y="684">Next.js 16</text>
+<text x="662" y="254">Node: SES, refunds, relay</text><text x="662" y="404">Python Celery, reads S3</text><text x="662" y="544">dedupe, dead-letter</text>
+<text x="902" y="174">cache, Celery queue</text><text x="902" y="326">orders, outbox, stock,</text><text x="902" y="342">pgvector embeddings</text><text x="902" y="544">domain, ai, dead-letter</text><text x="902" y="684">photos, CAD files</text>
+<text x="1102" y="238">pay, refund, webhook</text><text x="1102" y="334">handover codes</text>
+</g>
+</g>
+</svg>
+<div class="key"><span>request or data flow</span><span class="tx">the order's one transaction</span><span class="op">optional (CloudFront waits on AWS)</span></div>
+<figcaption>The API never calls email, payment or analytics services while a customer waits. It saves the change and an outbox event together in PostgreSQL; the outbox worker does the slow work afterwards. The copilot also keeps chat memory in DynamoDB, and Razorpay's signed webhook calls the API back when a payment completes.</figcaption>
+</figure>
+</section>
+
+<section class="band" id="order">
+<h2>Follow one order</h2>
+<p class="lede">What happens, in order, when a shopper in Bengaluru buys a sensor.</p>
+<ol class="steps">
+<li><div><h3>The shopper shares a location</h3><p>The API picks shops that deliver there, are open and have stock, closest first. The browser never chooses the shop, so it cannot pick one that is out of range.</p></div></li>
+<li><div><h3>Checkout holds the stock</h3><p>The API locks the stock rows, reserves the units and saves the order with an idempotency key, so a double click never makes two orders or sells the last unit twice.</p></div></li>
+<li><div><h3>Payment through Razorpay</h3><p>The customer pays on Razorpay. Its webhook reaches the API with a signature that is checked before the order is marked paid.</p></div></li>
+<li><div><h3>One transaction, two rows</h3><p>The status change and an outbox event (“order paid”) are written in the same PostgreSQL transaction. Either both exist or neither does.</p></div></li>
+<li><div><h3>The outbox worker takes over</h3><p>It claims new events with <code>for update skip locked</code>, so several copies can run safely, and emails the seller. If anything fails the row stays and is retried.</p></div></li>
+<li><div><h3>The seller packs and dispatches</h3><p>Seller Hub moves the order through accepted, packing and out for delivery. Row-level security means the seller's queries can only see their own store's orders.</p></div></li>
+<li><div><h3>Live tracking and handover</h3><p>The rider's phone shares its position; the customer watches it live. At the door a 4-digit code is emailed through SES. It expires and locks after repeated wrong guesses.</p></div></li>
+<li><div><h3>Events become insights</h3><p>The relay sends each event to Kafka on MSK without private details. The consumer turns them into small tables for the admin insights page, and parks any event it cannot process on the dead-letter topic.</p></div></li>
+<li><div><h3>If something goes wrong</h3><p>A cancelled or unfilled order produces a refund event. The worker refunds through Razorpay and records it in a ledger, so a retry never refunds twice.</p></div></li>
+</ol>
+<p style="margin-top:18px">Custom 3D printing follows the same path with one extra hop: the uploaded file goes to S3, the worker queues a Celery task in Redis, and the Python CAD worker measures the file and suggests a price that the maker confirms.</p>
+</section>
+
+<section class="band" id="services">
+<h2>Every service</h2>
+<table class="stack">
+<thead><tr><th>Service</th><th>Built with</th><th>Job</th><th>Who can reach it</th></tr></thead>
+<tbody>
+<tr><td>Storefront</td><td>Next.js 16</td><td>Browse by location, cart, checkout, order tracking, print quotes</td><td>Public, through the ALB</td></tr>
+<tr><td>Seller Hub</td><td>Next.js 16</td><td>Orders, stock, listings, product proposals, rider location, nearby demand</td><td>Public, sellers sign in</td></tr>
+<tr><td>Admin panel</td><td>Next.js 16</td><td>Approve stores and products, regions, refunds, insights</td><td>Private: internal ALB, SSM only</td></tr>
+<tr><td>API</td><td>Express, TypeScript, Drizzle</td><td>Every read and write, auth, payments, tracking stream</td><td>Behind the ALB at <code>/v1/*</code></td></tr>
+<tr><td>Outbox worker</td><td>Node, same code as the API</td><td>Emails, refunds, Celery hand-off, Kafka relay, expiry sweeps</td><td>Nobody: no inbound port</td></tr>
+<tr><td>Kafka consumer</td><td>Node, kafkajs</td><td>Builds insight tables from events, dead-letter on repeated failure</td><td>Nobody: no inbound port</td></tr>
+<tr><td>Copilot</td><td>Python, LangGraph, Bedrock</td><td>Answers product questions, finds parts</td><td>Only the API, with a shared token</td></tr>
+<tr><td>CAD worker</td><td>Python, Celery</td><td>Measures CAD and STL uploads, suggests a print price</td><td>Nobody: takes tasks from Redis</td></tr>
+</tbody>
+</table>
+</section>
+
+<section class="band" id="data">
+<h2>Where data lives</h2>
+<div class="grid">
+<div><h3>PostgreSQL 16 on RDS</h3><p>The source of truth: users, stores, catalog, stock, orders, payments, the outbox, and pgvector embeddings for similar-product search. Schema lives in plain SQL migrations.</p></div>
+<div><h3>Redis on ElastiCache</h3><p>Catalog cache and rate limits, and the queue where CAD tasks wait for the Celery worker. Losing it loses no orders.</p></div>
+<div><h3>Kafka on Amazon MSK</h3><p>Three topics: domain events, copilot usage, and dead letters. Events are kept, so a new consumer such as a recommendation engine can replay history.</p></div>
+<div><h3>S3</h3><p>Private bucket for product photos and CAD files, written through short-lived pre-signed URLs.</p></div>
+<div><h3>DynamoDB</h3><p>The copilot's conversation memory.</p></div>
+<div><h3>Secrets Manager</h3><p>Database password, Razorpay keys and service tokens. Nothing secret is in the code or the images.</p></div>
+</div>
+</section>
+
+<section class="band" id="security">
+<h2>Security layers</h2>
+<div class="grid">
+<div><h3>Network</h3><p>Only the public ALB has internet access. Apps, workers and data sit in private subnets with no public IPs. No SSH anywhere; admins use SSM.</p></div>
+<div><h3>Every route guarded</h3><p>A test lists every API route and fails the build if one has no auth guard. <code>/v1/admin*</code> is refused at the ALB as well.</p></div>
+<div><h3>Row-level security</h3><p>Postgres itself filters orders and payments to the calling customer or store, using per-transaction settings. A missing <code>where</code> clause still leaks nothing.</p></div>
+<div><h3>Money</h3><p>Signed Razorpay webhooks, idempotency keys on checkout, and a refund ledger so retries never pay twice.</p></div>
+<div><h3>Regions</h3><p>A regional admin sees only their own cities' stores, products and orders.</p></div>
+<div><h3>Privacy in streams</h3><p>Only ids and status changes go to Kafka; handover codes and payment ids never leave the database.</p></div>
+</div>
+</section>
+
+<section class="band" id="run">
+<h2>Running it</h2>
+<p>All AWS infrastructure is Terraform in <code>terraform/</code>; one script drives it.</p>
+<pre>bash ops/spaceborn.sh up        # build images, create everything, migrate, seed
+bash ops/spaceborn.sh deploy    # roll out new images
+bash ops/spaceborn.sh test      # run 132 API tests on CodeBuild against real Postgres
+bash ops/spaceborn.sh tunnel    # open the admin panel through SSM
+bash down.sh                    # tear everything down except the image repositories</pre>
+<p>Locally, <code>npm run dev:api</code>, <code>dev:worker</code>, <code>dev:storefront</code>, <code>dev:vendor</code> and <code>dev:admin</code> start each part. CloudFront is written in Terraform but switched off until AWS verifies the account.</p>
+</section>
+</body>
+</html>
