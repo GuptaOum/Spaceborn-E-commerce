@@ -17,6 +17,8 @@ interface HomeViewProps {
   onSelectCategory: (category: string) => void;
   onNavigate: (view: AppView) => void;
   cart: { product: Product; quantity: number }[];
+  /** Personal rails shown right after the hero (signed-in shoppers only). */
+  personal?: React.ReactNode;
 }
 
 // Tile colours cycle by position so any set of categories reads as a varied, tidy grid.
@@ -46,6 +48,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectCategory,
   onNavigate,
   cart,
+  personal,
 }) => {
   const { settings, categories, inCategory } = useStorefront();
   const sections = settings?.home.sections.filter((s) => s.visible) ?? [];
@@ -164,6 +167,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     <div className="min-h-screen bg-sb-canvas text-sb-ink pb-24">
       <main className="mx-auto max-w-7xl space-y-8 px-3 pt-3 sm:space-y-12 sm:px-4 sm:pt-6">
         <HeroSlider onNavigate={onNavigate} onSelectCategory={onSelectCategory} />
+        {personal}
         {sections.map(renderSection)}
       </main>
     </div>

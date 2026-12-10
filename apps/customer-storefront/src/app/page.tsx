@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useStore } from '../context/StoreContext';
 import { HomeView } from '../views/HomeView';
 import { Product } from '../types';
+import { RecommendedRail } from '../components/RecommendedRail';
 
 export default function HomePage() {
   const router = useRouter();
@@ -31,6 +32,7 @@ export default function HomePage() {
     <HomeView
       products={products}
       cart={cart}
+      personal={<RecommendedRail variant="home" />}
       onSelectProduct={handleSelectProduct}
       onAddToCart={addToCart}
       onQuickView={setQuickViewProduct}
