@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { recordPurchase } from '../recommend/service.js';
 
 export interface StreamRecord {
   topic: string;
@@ -61,6 +62,8 @@ async function applyDomainEvent(c: pg.PoolClient, v: Record<string, unknown>) {
      on conflict (day, status) do update set events = order_funnel_daily.events + 1`,
     [day(v.occurredAt), status.slice(0, 40)],
   );
+  // A placed order is a paid one: its items update the recommender's counts.
+  if (v.type === 'order.placed' && typeof data.orderId === 'string') await recordPurchase(c, data.orderId);
 }
 
 /**

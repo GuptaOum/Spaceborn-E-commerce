@@ -194,13 +194,13 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 </section>
 
 <section class="band" id="next">
-<h2>Next: recommendations from the event stream</h2>
-<p>Kafka keeps every event, so a recommendation service can be added as one more consumer without touching checkout. Today the stream carries order ids and status changes only; recommendations need a few more events and a per-customer profile.</p>
+<h2>Recommendations from the event stream</h2>
+<p>The Kafka consumer that builds admin insights also feeds a recommender. Each <code>order.placed</code> event updates a few count tables in Postgres; the API scores nearby, in-stock products against them when the shopper opens the page (<code>GET /v1/me/recommendations</code>). There is no model to train and no extra service to run.</p>
 <div class="grid">
-<div><h3>What it would read</h3><p>Cart events (items added, removed, left in the cart), past paid orders with their items and categories, products viewed and searched, and the price range the customer usually buys in.</p></div>
-<div><h3>What it would build</h3><p>A small profile per customer in Postgres: favourite categories, usual price band, items bought together, and repeat purchases that are due again.</p></div>
-<div><h3>What the shopper sees</h3><p>&ldquo;Buy again&rdquo;, &ldquo;often bought together&rdquo; in the cart, and suggestions in their price range from shops that deliver to them. The pgvector embeddings already in Postgres find similar products.</p></div>
-<div><h3>Privacy kept</h3><p>Events carry customer and product ids, never addresses, phone numbers or payment details. Row-level security still limits who can read a profile.</p></div>
+<div><h3>What it learns from</h3><p>Past paid orders (items, categories, unit prices), which products are bought together across all customers, and the cart the shopper has right now, sent by the page.</p></div>
+<div><h3>How it scores (Bayes)</h3><p>A naive-Bayes posterior with four terms: category taste (Dirichlet), usual price range (log-normal), &ldquo;bought together&rdquo; lift (Beta-smoothed), and popularity. Each starts at the population average, so a new customer gets sensible picks, and moves toward their own history as orders arrive.</p></div>
+<div><h3>What the shopper sees</h3><p>&ldquo;Recommended for you&rdquo; with a reason on each card (bought together, your category, your price range, popular), at most three per category, and &ldquo;Buy again&rdquo; for things they reorder. Only products a store near them has in stock.</p></div>
+<div><h3>Privacy kept</h3><p>The tables hold ids and counts only, never addresses or payment details. Replaying the domain-events topic rebuilds them from scratch.</p></div>
 </div>
 </section>
 

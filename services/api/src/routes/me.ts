@@ -5,7 +5,9 @@ import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/orm.js';
 import { stores, users } from '../db/schema.js';
 import { parse } from '../errors.js';
-import { phone } from './schemas.js';
+import { latitude, longitude, phone, uuid } from './schemas.js';
+import { pool } from '../db/pool.js';
+import { recommend } from '../recommend/service.js';
 
 export const meRouter = Router();
 meRouter.use(requireAuth);
@@ -39,4 +41,24 @@ meRouter.patch('/', async (req, res) => {
     .where(eq(users.id, currentUser(req).uid))
     .returning({ id: users.id, email: users.email, fullName: users.fullName, phone: users.phone, role: users.role });
   res.json({ user: row });
+});
+
+// "Recommended for you" and "Buy again". The cart lives in the browser, so the page sends its product ids.
+meRouter.get('/recommendations', async (req, res) => {
+  const user = currentUser(req);
+  const q = parse(
+    z.object({
+      lat: latitude,
+      lng: longitude,
+      cart: z
+        .string()
+        .max(20 * 37)
+        .optional()
+        .transform((v) => (v ? v.split(',').filter(Boolean) : []))
+        .pipe(z.array(uuid).max(20)),
+      limit: z.coerce.number().int().min(1).max(24).default(12),
+    }),
+    req.query,
+  );
+  res.json(await recommend(pool, { customerId: user.uid, lat: q.lat, lng: q.lng, cart: q.cart, limit: q.limit }));
 });

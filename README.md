@@ -103,6 +103,7 @@ flowchart TD
 - **Drizzle ORM.** Plain reads and writes use Drizzle with types from `src/db/schema.ts`. Locking reads, pgvector and fuzzy search, bulk `unnest` writes and the geo queries stay as SQL on purpose. The SQL files in `services/api/migrations` remain the schema source of truth.
 - **Row-level security.** Orders and payments have Postgres policies (`migrations/018`). Each transaction names its caller with `set_config('app.role' / 'app.uid' / 'app.store_id')`, so a customer query sees only that customer's orders and a vendor query only its store's, even without a `where` clause. The worker, webhooks and admins run as the system.
 - **Auth on every route.** A test scans every API route and fails the build if one has no auth guard. Regional admins see only their own cities.
+- **Recommendations (Bayesian).** The Kafka consumer folds every paid order into count tables (`migrations/019`). `GET /v1/me/recommendations?lat&lng&cart=` ranks nearby in-stock products by a naive-Bayes score: category taste (Dirichlet), usual price range (log-normal), "bought together" with the cart or past orders (Beta-smoothed lift) and popularity. Each term starts at the population average and shifts toward the customer as they order. Returns "Recommended for you" with a reason per item, plus "Buy again". Code: `services/api/src/recommend`.
 - **Payments.** Razorpay webhooks are verified by signature; refunds are recorded in a ledger so a retry never pays twice.
 - **Encryption.** TLS from the browser to the ALB and from the apps to Postgres (through RDS Proxy) and Redis. RDS, Redis, S3 and Secrets Manager are encrypted at rest.
 
@@ -171,7 +172,6 @@ Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unl
 
 - The code is complete and tested; the AWS stack is **down** to save cost. `spaceborn.sh up` brings it back with the latest code.
 - **Payments are simulated** during development (`payments_mock = true`). Put the Razorpay keys in Secrets Manager and set it to `false` before taking real orders.
-- **Next: recommendations.** Kafka keeps every event, so a recommendation consumer can be added without touching checkout. It would read cart events, past orders and the customer's usual price range, build a profile per customer, and drive "buy again", "often bought together" and in-budget suggestions, using the pgvector embeddings already in Postgres. Today the stream carries order ids and status changes only, so cart and item events come first.
 - **CloudFront** is waiting on AWS account verification. Once AWS approves it, set `enable_cloudfront = true` and run `up`.
 - Demo on Render: [spacebornecomdemo-1.onrender.com](https://spacebornecomdemo-1.onrender.com)
 
