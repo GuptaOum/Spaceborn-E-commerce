@@ -26,7 +26,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onSelectCategory }) 
       <div className="border-b border-sb-line/40 bg-sb-canvas/40">
         <div className="max-w-7xl mx-auto px-4 py-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           <div className="flex items-start space-x-3.5">
-            <div className="w-10 h-10 rounded-xl bg-white border border-sb-line/60 flex items-center justify-center text-[#e2434b] shrink-0 shadow-xs">
+            <div className="w-10 h-10 rounded-xl bg-white border border-sb-line/60 flex items-center justify-center text-sb-brand shrink-0 shadow-xs">
               <Zap className="w-5 h-5 fill-current" />
             </div>
             <div>
@@ -50,7 +50,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onSelectCategory }) 
           </div>
 
           <div className="flex items-start space-x-3.5">
-            <div className="w-10 h-10 rounded-xl bg-white border border-sb-line/60 flex items-center justify-center text-[#e2434b] shrink-0 shadow-xs">
+            <div className="w-10 h-10 rounded-xl bg-white border border-sb-line/60 flex items-center justify-center text-sb-brand shrink-0 shadow-xs">
               <Truck className="w-5 h-5" />
             </div>
             <div>
@@ -93,7 +93,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onSelectCategory }) 
 
           <div className="space-y-1.5 text-xs text-sb-muted pt-2">
             <p className="flex items-center space-x-2">
-              <MapPin className="w-4 h-4 text-[#e2434b] shrink-0" />
+              <MapPin className="w-4 h-4 text-sb-brand shrink-0" />
               <span>Kanpur • Bengaluru • Chennai • Pune</span>
             </p>
             <p className="flex items-center space-x-2">
@@ -109,7 +109,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onSelectCategory }) 
           <ul className="space-y-1.5 text-xs text-sb-muted">
             {categories.slice(0, 6).map((cat) => (
               <li key={cat.id}>
-                <button onClick={() => { onSelectCategory(cat.name); onNavigate('catalog'); }} className="hover:text-[#e2434b] transition cursor-pointer text-left">
+                <button onClick={() => { onSelectCategory(cat.name); onNavigate('catalog'); }} className="hover:text-sb-brand transition cursor-pointer text-left">
                   {cat.name}
                 </button>
               </li>
@@ -122,22 +122,22 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onSelectCategory }) 
           <h5 className="font-bold text-sb-ink text-xs uppercase tracking-wider">Quick Links</h5>
           <ul className="space-y-1.5 text-xs text-sb-muted">
             <li>
-              <button onClick={() => onNavigate('orders')} className="hover:text-[#e2434b] transition cursor-pointer text-left">
+              <button onClick={() => onNavigate('orders')} className="hover:text-sb-brand transition cursor-pointer text-left">
                 My Orders
               </button>
             </li>
             <li>
-              <button onClick={() => onNavigate('wishlist')} className="hover:text-[#e2434b] transition cursor-pointer text-left">
+              <button onClick={() => onNavigate('wishlist')} className="hover:text-sb-brand transition cursor-pointer text-left">
                 Wishlist
               </button>
             </li>
             <li>
-              <button onClick={() => onNavigate('catalog')} className="hover:text-[#e2434b] transition cursor-pointer text-left">
+              <button onClick={() => onNavigate('catalog')} className="hover:text-sb-brand transition cursor-pointer text-left">
                 All Products
               </button>
             </li>
             <li>
-              <button onClick={() => onNavigate('b2b')} className="hover:text-[#e2434b] transition cursor-pointer text-left">
+              <button onClick={() => onNavigate('b2b')} className="hover:text-sb-brand transition cursor-pointer text-left">
                 Bulk Orders (B2B)
               </button>
             </li>
@@ -154,17 +154,17 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onSelectCategory }) 
           <h5 className="font-bold text-sb-ink text-xs uppercase tracking-wider">Help & Legal</h5>
           <ul className="space-y-1.5 text-xs text-sb-muted">
             <li>
-              <button onClick={() => onNavigate('about')} className="hover:text-[#e2434b] transition cursor-pointer text-left">
+              <button onClick={() => onNavigate('about')} className="hover:text-sb-brand transition cursor-pointer text-left">
                 About Us
               </button>
             </li>
             <li>
-              <button onClick={() => onNavigate('contact')} className="hover:text-[#e2434b] transition cursor-pointer text-left">
+              <button onClick={() => onNavigate('contact')} className="hover:text-sb-brand transition cursor-pointer text-left">
                 Contact & Support
               </button>
             </li>
             <li>
-              <button onClick={() => onNavigate('warranty')} className="hover:text-[#e2434b] transition cursor-pointer text-left">
+              <button onClick={() => onNavigate('warranty')} className="hover:text-sb-brand transition cursor-pointer text-left">
                 Warranty & Returns
               </button>
             </li>
@@ -196,11 +196,11 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onSelectCategory }) 
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <p>© 2026 Spaceborn Technologies. Electronics Quick Commerce.</p>
           <div className="flex items-center space-x-4">
-            <button onClick={() => onNavigate('about')} className="hover:text-[#e2434b] cursor-pointer">About</button>
+            <button onClick={() => onNavigate('about')} className="hover:text-sb-brand cursor-pointer">About</button>
             <span>•</span>
-            <button onClick={() => onNavigate('warranty')} className="hover:text-[#e2434b] cursor-pointer">Privacy & Terms</button>
+            <button onClick={() => onNavigate('warranty')} className="hover:text-sb-brand cursor-pointer">Privacy & Terms</button>
             <span>•</span>
-            <button onClick={() => onNavigate('contact')} className="hover:text-[#e2434b] cursor-pointer">Help Center</button>
+            <button onClick={() => onNavigate('contact')} className="hover:text-sb-brand cursor-pointer">Help Center</button>
           </div>
         </div>
       </div>

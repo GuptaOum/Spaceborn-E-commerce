@@ -456,7 +456,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                       title={PRODUCT_BADGES[b]?.hint}
                       className="inline-flex items-center gap-1 rounded-md bg-sb-ink px-2 py-0.5 text-[11px] font-semibold text-white"
                     >
-                      <BadgeCheck className="w-3 h-3 text-[#f8cb46]" />
+                      <BadgeCheck className="w-3 h-3 text-sb-brand" />
                       {PRODUCT_BADGES[b]?.label ?? b}
                     </span>
                   ))}
@@ -599,9 +599,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                   <button
                     onClick={() => onBuyNow(product, quantity)}
                     disabled={!inStock}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-sb-ink text-xs font-bold text-white hover:bg-[#20151c] transition-all cursor-pointer shadow-sm active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-sb-ink text-xs font-bold text-white hover:bg-sb-ink/90 transition-all cursor-pointer shadow-sm active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <Lock className="w-3.5 h-3.5 text-[#f8cb46]" />
+                    <Lock className="w-3.5 h-3.5 text-sb-brand-soft" />
                     <span>Buy Now</span>
                   </button>
                 </div>
@@ -629,7 +629,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                     />
                     <button
                       type="submit"
-                      className="h-8 shrink-0 rounded-lg bg-sb-ink text-white px-3 text-xs font-bold hover:bg-[#20151c] transition cursor-pointer"
+                      className="h-8 shrink-0 rounded-lg bg-sb-ink text-white px-3 text-xs font-bold hover:bg-sb-ink/90 transition cursor-pointer"
                     >
                       Check
                     </button>
@@ -803,7 +803,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                       href={product.cadModelUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 text-xs font-bold text-sb-ink bg-sb-canvas hover:bg-[#fbd3b2] px-4 py-2.5 rounded-xl transition cursor-pointer border border-sb-line/60"
+                      className="inline-flex items-center gap-2 text-xs font-bold text-sb-ink bg-sb-canvas hover:bg-sb-line/40 px-4 py-2.5 rounded-xl transition cursor-pointer border border-sb-line/60"
                     >
                       <Download className="w-4 h-4" />
                       <span>Download 3D CAD (STEP)</span>
