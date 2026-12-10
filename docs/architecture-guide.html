@@ -54,7 +54,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <header class="band">
 <h1>How Spaceborn works, end to end</h1>
 <p class="lede">Every service, data store and queue in one picture, then one order followed through all of them. Everything runs in AWS Mumbai (<code>ap-south-1</code>); only the load balancer faces the internet.</p>
-<nav class="scroll" aria-label="Sections"><a href="#map">System map</a><a href="#order">Follow one order</a><a href="#services">Every service</a><a href="#data">Where data lives</a><a href="#security">Security layers</a><a href="#run">Running it</a></nav>
+<nav class="scroll" aria-label="Sections"><a href="#map">System map</a><a href="#order">Follow one order</a><a href="#services">Every service</a><a href="#data">Where data lives</a><a href="#next">Recommendations</a><a href="#security">Security layers</a><a href="#run">Running it</a></nav>
 </header>
 
 <section class="band" id="map" style="padding-top:0">
@@ -190,6 +190,17 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <div><h3>S3</h3><p>Private bucket for product photos and CAD files, written through short-lived pre-signed URLs.</p></div>
 <div><h3>DynamoDB</h3><p>The copilot's conversation memory.</p></div>
 <div><h3>Secrets Manager</h3><p>Database password, Razorpay keys and service tokens. Nothing secret is in the code or the images.</p></div>
+</div>
+</section>
+
+<section class="band" id="next">
+<h2>Next: recommendations from the event stream</h2>
+<p>Kafka keeps every event, so a recommendation service can be added as one more consumer without touching checkout. Today the stream carries order ids and status changes only; recommendations need a few more events and a per-customer profile.</p>
+<div class="grid">
+<div><h3>What it would read</h3><p>Cart events (items added, removed, left in the cart), past paid orders with their items and categories, products viewed and searched, and the price range the customer usually buys in.</p></div>
+<div><h3>What it would build</h3><p>A small profile per customer in Postgres: favourite categories, usual price band, items bought together, and repeat purchases that are due again.</p></div>
+<div><h3>What the shopper sees</h3><p>&ldquo;Buy again&rdquo;, &ldquo;often bought together&rdquo; in the cart, and suggestions in their price range from shops that deliver to them. The pgvector embeddings already in Postgres find similar products.</p></div>
+<div><h3>Privacy kept</h3><p>Events carry customer and product ids, never addresses, phone numbers or payment details. Row-level security still limits who can read a profile.</p></div>
 </div>
 </section>
 

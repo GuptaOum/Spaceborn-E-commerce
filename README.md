@@ -171,6 +171,7 @@ Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unl
 
 - The code is complete and tested; the AWS stack is **down** to save cost. `spaceborn.sh up` brings it back with the latest code.
 - **Payments are simulated** during development (`payments_mock = true`). Put the Razorpay keys in Secrets Manager and set it to `false` before taking real orders.
+- **Next: recommendations.** Kafka keeps every event, so a recommendation consumer can be added without touching checkout. It would read cart events, past orders and the customer's usual price range, build a profile per customer, and drive "buy again", "often bought together" and in-budget suggestions, using the pgvector embeddings already in Postgres. Today the stream carries order ids and status changes only, so cart and item events come first.
 - **CloudFront** is waiting on AWS account verification. Once AWS approves it, set `enable_cloudfront = true` and run `up`.
 - Demo on Render: [spacebornecomdemo-1.onrender.com](https://spacebornecomdemo-1.onrender.com)
 
