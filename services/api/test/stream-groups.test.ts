@@ -133,4 +133,10 @@ describe('rider pings', () => {
     expect(latest).toHaveLength(2);
     expect(latest.find((p) => p.orderId === ORDER)?.lat).toBe(1);
   });
+
+  it('a stray ping naming another store never replaces the real one', () => {
+    const stray = { ...ping, storeId: '55555555-5555-4555-8555-555555555555', lat: 9, at: '2026-01-01T10:00:09.000Z' };
+    const latest = tracking.latestPerOrder([{ ...ping, lat: 1 }, stray]);
+    expect(latest.find((p) => p.storeId === STORE)?.lat).toBe(1);
+  });
 });

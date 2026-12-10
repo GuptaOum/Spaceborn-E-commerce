@@ -160,12 +160,17 @@ export function parseRiderPing(value: Record<string, unknown>): RiderPing | null
   };
 }
 
-/** Only the newest ping per order matters; older ones in the same batch are already out of date. */
+/**
+ * Only the newest ping per delivery matters; older ones in the same batch are already out of date.
+ * Grouped by order and store, so a stray ping naming the wrong store can never hide the real one:
+ * the update below then ignores the stray because the store does not match.
+ */
 export function latestPerOrder(pings: RiderPing[]): RiderPing[] {
   const latest = new Map<string, RiderPing>();
   for (const p of pings) {
-    const prev = latest.get(p.orderId);
-    if (!prev || Date.parse(p.at) >= Date.parse(prev.at)) latest.set(p.orderId, p);
+    const key = `${p.orderId}|${p.storeId}`;
+    const prev = latest.get(key);
+    if (!prev || Date.parse(p.at) >= Date.parse(prev.at)) latest.set(key, p);
   }
   return [...latest.values()];
 }
