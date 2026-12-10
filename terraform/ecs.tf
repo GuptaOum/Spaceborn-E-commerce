@@ -372,6 +372,7 @@ locals {
     api        = var.api_max_count
     storefront = var.storefront_max_count
     copilot    = var.copilot_max_count
+    vendor-hub = var.vendor_hub_max_count
   }
 }
 

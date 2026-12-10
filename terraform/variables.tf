@@ -172,6 +172,12 @@ variable "storefront_requests_per_task" {
   default     = 600
 }
 
+variable "vendor_hub_max_count" {
+  description = "Most Seller Hub tasks CPU autoscaling may run; it rests at one."
+  type        = number
+  default     = 2
+}
+
 variable "copilot_max_count" {
   type    = number
   default = 4
