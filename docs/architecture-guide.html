@@ -185,7 +185,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <div class="grid">
 <div><h3>PostgreSQL 16 on RDS</h3><p>The source of truth: users, stores, catalog, stock, orders, payments, the outbox, and pgvector embeddings for similar-product search. Schema lives in plain SQL migrations.</p></div>
 <div><h3>RDS Proxy</h3><p>A managed connection pool in front of Postgres. Every API, worker and consumer task shares its warm connections, and it holds them open through a Multi-AZ failover. Migrations connect directly.</p></div>
-<div><h3>Redis on ElastiCache</h3><p>Catalog cache and rate limits, and the queue where CAD tasks wait for the Celery worker. Losing it loses no orders.</p></div>
+<div><h3>Redis on ElastiCache</h3><p>Catalog cache and rate limits, and the queue where CAD tasks wait for the Celery worker. Encrypted in transit (TLS, <code>rediss://</code>) and at rest. Losing it loses no orders.</p></div>
 <div><h3>Kafka on Amazon MSK</h3><p>Three topics: domain events, copilot usage, and dead letters. Events are kept, so a new consumer such as a recommendation engine can replay history.</p></div>
 <div><h3>S3</h3><p>Private bucket for product photos and CAD files, written through short-lived pre-signed URLs.</p></div>
 <div><h3>DynamoDB</h3><p>The copilot's conversation memory.</p></div>
@@ -197,11 +197,12 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <h2>Security layers</h2>
 <div class="grid">
 <div><h3>Zero-downtime design</h3><p>Two Availability Zones, at least two API and storefront tasks, rolling deploys that start new tasks before stopping old ones and roll back on their own if the new ones fail, ALB health checks, scaling on CPU and on requests per task, connection draining, and RDS Multi-AZ behind RDS Proxy.</p></div>
-<div><h3>Network</h3><p>Only the public ALB has internet access. Apps, workers and data sit in private subnets with no public IPs. No SSH anywhere; admins use SSM.</p></div>
+<div><h3>Network</h3><p>Only the public ALB has internet access, on 80 (redirects to HTTPS) and 443 with TLS 1.3. Seller Hub is HTTPS too, at <code>vendor.</code> the domain. Apps, workers and data sit in private subnets with no public IPs. No SSH anywhere; admins use SSM.</p></div>
 <div><h3>Every route guarded</h3><p>A test lists every API route and fails the build if one has no auth guard. <code>/v1/admin*</code> is refused at the ALB as well.</p></div>
 <div><h3>Row-level security</h3><p>Postgres itself filters orders and payments to the calling customer or store, using per-transaction settings. A missing <code>where</code> clause still leaks nothing.</p></div>
-<div><h3>Money</h3><p>Signed Razorpay webhooks, idempotency keys on checkout, and a refund ledger so retries never pay twice.</p></div>
+<div><h3>Money</h3><p>Signed Razorpay webhooks, idempotency keys on checkout, and a refund ledger so retries never pay twice. In the current development stage checkout uses simulated payments; real Razorpay keys switch it off.</p></div>
 <div><h3>Regions</h3><p>A regional admin sees only their own cities' stores, products and orders.</p></div>
+<div><h3>Encryption everywhere</h3><p>TLS from the browser to the ALB, from the apps to Postgres (through RDS Proxy) and to Redis. The database, Redis, S3 and secrets are encrypted at rest.</p></div>
 <div><h3>Privacy in streams</h3><p>Only ids and status changes go to Kafka; handover codes and payment ids never leave the database.</p></div>
 </div>
 </section>
