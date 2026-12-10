@@ -1,6 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { currentRequestId, requestIdFrom, runWithRequestId } from '../src/lib/requestContext.js';
-import { domainEvent } from '../src/streams/relay.js';
+
+// The relay loads the config, which needs these set before the import.
+Object.assign(process.env, {
+  NODE_ENV: 'test',
+  DB_HOST: 'localhost',
+  DB_NAME: 'unused',
+  DB_USER: 'unused',
+  DB_PASSWORD: 'unused',
+  FIREBASE_PROJECT_ID: 'spaceborn-test',
+  LOG_LEVEL: 'silent',
+});
+
+let domainEvent: typeof import('../src/streams/relay.js').domainEvent;
+beforeAll(async () => {
+  ({ domainEvent } = await import('../src/streams/relay.js'));
+});
 
 describe('request ids', () => {
   it('keeps a safe caller id, else the ALB trace root, else a new one', () => {
