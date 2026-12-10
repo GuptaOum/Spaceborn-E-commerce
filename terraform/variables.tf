@@ -172,6 +172,12 @@ variable "storefront_requests_per_task" {
   default     = 600
 }
 
+variable "cpu_scale_target" {
+  description = "Average CPU percent each autoscaled service (API, storefront, copilot, Seller Hub) is kept at; above it ECS adds a task."
+  type        = number
+  default     = 70
+}
+
 variable "vendor_hub_max_count" {
   description = "Most Seller Hub tasks CPU autoscaling may run; it rests at one."
   type        = number

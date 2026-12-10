@@ -423,7 +423,7 @@ resource "aws_appautoscaling_policy" "cpu" {
   scalable_dimension = each.value.scalable_dimension
 
   target_tracking_scaling_policy_configuration {
-    target_value       = 60
+    target_value       = var.cpu_scale_target
     scale_in_cooldown  = 120
     scale_out_cooldown = 30
 
