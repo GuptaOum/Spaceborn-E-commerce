@@ -158,8 +158,14 @@ export const orders = pgTable('orders', {
   orderNumber: bigint('order_number', { mode: 'number' }).notNull(),
   customerId: text('customer_id').notNull(),
   storeId: uuid('store_id'),
+  checkoutId: uuid('checkout_id'),
   status: text('status').notNull(),
   itemsTotal: numeric('items_total', { precision: 10, scale: 2, mode: 'number' }),
+  grandTotal: numeric('grand_total', { precision: 10, scale: 2, mode: 'number' }),
+  deliveryAddress: jsonb('delivery_address'),
+  idempotencyKey: text('idempotency_key'),
+  placedAt: timestamp('placed_at', { withTimezone: true, mode: 'date' }),
+  reservedUntil: timestamp('reserved_until', { withTimezone: true, mode: 'date' }),
   deliveredAt: timestamp('delivered_at', { withTimezone: true, mode: 'date' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
@@ -173,6 +179,82 @@ export const orderItems = pgTable('order_items', {
 
 export const fabJobs = pgTable('fab_jobs', {
   id: uuid('id').primaryKey().defaultRandom(),
-  storeId: uuid('store_id'),
+  customerId: text('customer_id').notNull(),
+  listingId: uuid('listing_id').notNull(),
+  storeId: uuid('store_id').notNull(),
+  kind: text('kind').notNull(),
+  material: text('material').notNull(),
+  quantity: integer('quantity').notNull(),
+  notes: text('notes').notNull().default(''),
   status: text('status').notNull(),
+  quoteAmount: numeric('quote_amount', { precision: 10, scale: 2, mode: 'number' }),
+  quoteNote: text('quote_note'),
+  readyInHours: integer('ready_in_hours'),
+  quoteExpiresAt: timestamp('quote_expires_at', { withTimezone: true, mode: 'date' }),
+  deliveryFee: numeric('delivery_fee', { precision: 10, scale: 2, mode: 'number' }),
+  platformFee: numeric('platform_fee', { precision: 10, scale: 2, mode: 'number' }),
+  grandTotal: numeric('grand_total', { precision: 10, scale: 2, mode: 'number' }),
+  deliveryAddress: jsonb('delivery_address').notNull(),
+  distanceKm: numeric('distance_km', { precision: 6, scale: 2, mode: 'number' }).notNull(),
+  closeReason: text('close_reason'),
+  quotedAt: timestamp('quoted_at', { withTimezone: true, mode: 'date' }),
+  paidAt: timestamp('paid_at', { withTimezone: true, mode: 'date' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const fabFiles = pgTable('fab_files', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: text('owner_id').notNull(),
+  jobId: uuid('job_id'),
+  storageKey: text('storage_key').notNull(),
+  fileName: text('file_name').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const fabJobHistory = pgTable('fab_job_history', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  jobId: uuid('job_id').notNull(),
+  fromStatus: text('from_status'),
+  toStatus: text('to_status').notNull(),
+  actorId: text('actor_id'),
+  actorRole: text('actor_role').notNull(),
+  note: text('note'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const checkouts = pgTable('checkouts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  customerId: text('customer_id').notNull(),
+  idempotencyKey: text('idempotency_key').notNull(),
+  itemsTotal: numeric('items_total', { precision: 10, scale: 2, mode: 'number' }).notNull(),
+  deliveryFee: numeric('delivery_fee', { precision: 10, scale: 2, mode: 'number' }).notNull(),
+  platformFee: numeric('platform_fee', { precision: 10, scale: 2, mode: 'number' }).notNull(),
+  grandTotal: numeric('grand_total', { precision: 10, scale: 2, mode: 'number' }).notNull(),
+  deliveryAddress: jsonb('delivery_address').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const payments = pgTable('payments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orderId: uuid('order_id'),
+  fabJobId: uuid('fab_job_id'),
+  checkoutId: uuid('checkout_id'),
+  provider: text('provider').notNull(),
+  providerOrderId: text('provider_order_id').notNull(),
+  providerPaymentId: text('provider_payment_id'),
+  amountPaise: bigint('amount_paise', { mode: 'number' }).notNull(),
+  status: text('status').notNull().default('created'),
+  ...timestamps,
+});
+
+export const orderStatusHistory = pgTable('order_status_history', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  orderId: uuid('order_id').notNull(),
+  fromStatus: text('from_status'),
+  toStatus: text('to_status').notNull(),
+  actorId: text('actor_id'),
+  actorRole: text('actor_role').notNull(),
+  note: text('note'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
