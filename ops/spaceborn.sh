@@ -13,6 +13,10 @@
 #                      the new tag, run migrations, then roll the services. Tag defaults to git-<sha>.
 #   migrate            Run database migrations only.
 #   seed               Load demo categories, products and three demo stores.
+#   demo-orders [EMAIL] Load delivered order history for demo shoppers so recommendations have data.
+#                      With EMAIL (an account that has signed in once), that account gets a history too.
+#   demo-check         Probe the live stack (health, catalog, route guards), then print the click-through
+#                      checklist from ops/DEMO-CHECKLIST.md.
 #   grant-admin EMAIL  Give an account admin access.
 #   status             Show task counts, the database state and the public URLs.
 #   destroy            terraform destroy, keeping the state bucket, ECR images and the two CloudFront
@@ -49,7 +53,7 @@ ok() { printf '\033[32m%s\033[0m\n' "$*"; }
 warn() { printf '\033[33m%s\033[0m\n' "$*"; }
 die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 aws_() { aws --region "$REGION" "$@"; }
 tf() { terraform -chdir="$TF_DIR" "$@"; }
@@ -94,9 +98,10 @@ one_off_task() {
   shift 2
   local cmd="" env="" arg overrides arn exit_code
   for arg in "$@"; do cmd+="${cmd:+,}\"$(json_escape "$arg")\""; done
-  if [[ -n "$env_pair" ]]; then
-    env="{\"name\":\"$(json_escape "${env_pair%%=*}")\",\"value\":\"$(json_escape "${env_pair#*=}")\"}"
-  fi
+  local pair
+  for pair in $env_pair; do
+    env+="${env:+,}{\"name\":\"$(json_escape "${pair%%=*}")\",\"value\":\"$(json_escape "${pair#*=}")\"}"
+  done
   # Passed inline rather than as file://: the Windows AWS CLI cannot read Git Bash's /tmp paths.
   overrides="$(printf '{"containerOverrides":[{"name":"migrate","command":[%s],"environment":[%s]}]}' "$cmd" "$env")"
 
@@ -152,6 +157,7 @@ cmd_up() {
   tf apply -auto-approve -input=false
   cmd_deploy ""
   cmd_seed
+  cmd_demo_orders ""
   echo
   ok "Storefront: $(tf_output storefront_url)"
   ok "Vendor hub: $(tf_output vendor_url)"
@@ -273,6 +279,39 @@ cmd_migrate() { one_off_task "Running migrations" "" node dist/db/migrate.js; }
 
 cmd_seed() { one_off_task "Seeding demo data" "FORCE_SEED=true" node dist/db/seed.js; }
 
+cmd_demo_orders() {
+  local email="${1:-}"
+  [[ "$email" != *" "* ]] || die "EMAIL must not contain spaces"
+  one_off_task "Seeding demo order history" "FORCE_SEED=true${email:+ DEMO_EMAIL=$email}" node dist/db/seed-demo-orders.js
+}
+
+# Automated half of the pre-demo checklist; the rest is clicking through ops/DEMO-CHECKLIST.md.
+cmd_demo_check() {
+  local base failed=0 code body
+  base="$(tf_output storefront_url)"
+  [[ -n "$base" ]] || die "No storefront_url output: is the stack up?"
+  probe() {
+    local label="$1" want="$2" url="$3"
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$url" || echo 000)"
+    if [[ "$code" == "$want" ]]; then ok "  ok    $label ($code)"; else warn "  FAIL  $label: got $code, want $want"; failed=1; fi
+  }
+  info "Services"
+  cmd_status
+  info "Probing $base"
+  probe "API health" 200 "$base/v1/health"
+  probe "Storefront home page" 200 "$base/"
+  probe "Catalog near the Kanpur demo store" 200 "$base/v1/catalog/products?lat=26.4499&lng=80.3319&limit=5"
+  probe "Recommendations refuse anonymous callers" 401 "$base/v1/me/recommendations?lat=26.4499&lng=80.3319"
+  probe "Admin API blocked at the public ALB" 403 "$base/v1/admin/stores"
+  probe "Plain HTTP redirects to HTTPS" 301 "http://${base#https://}/"
+  body="$(curl -s --max-time 15 "$base/v1/catalog/products?lat=26.4499&lng=80.3319&limit=5" || true)"
+  if [[ "$body" == *'"id"'* ]]; then ok "  ok    Catalog returns products"; else warn "  FAIL  Catalog is empty: run seed"; failed=1; fi
+  echo
+  sed -n '/^## Click through/,$p' "$ROOT/ops/DEMO-CHECKLIST.md"
+  [[ "$failed" == 0 ]] || die "Some automated checks failed; fix them before the demo."
+  ok "Automated checks passed. Work through the list above by hand."
+}
+
 cmd_grant_admin() {
   [[ -n "${1:-}" ]] || die "Usage: ops/spaceborn.sh grant-admin user@example.com"
   one_off_task "Granting admin role to $1" "" node dist/scripts/grant-admin.js "$1"
@@ -371,6 +410,8 @@ case "${1:-}" in
   deploy) cmd_deploy "${2:-}" ;;
   migrate) cmd_migrate ;;
   seed) cmd_seed ;;
+  demo-orders) cmd_demo_orders "${2:-}" ;;
+  demo-check) cmd_demo_check ;;
   grant-admin) cmd_grant_admin "${2:-}" ;;
   status) cmd_status ;;
   destroy) cmd_destroy ;;

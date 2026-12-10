@@ -1,0 +1,44 @@
+# Pre-demo checklist
+
+Run this once before an interview or a college review, then tear the stack down again. Budget about two
+hours: most of it is `up` waiting for MSK and RDS. Every command is `ops/spaceborn.sh <command>`.
+
+## Bring it up
+
+1. `up`: creates the stack, deploys the current `main`, loads the catalog and the demo order history.
+2. `test`: runs every API test on CodeBuild, database integration tests included. All must pass.
+3. Open the storefront and sign in once with the account you will demo with (this creates its user row).
+4. `demo-orders you@example.com`: gives that account its own order history, so its shelves are personal.
+5. `grant-admin you@example.com` if you will also show the admin panel.
+6. `demo-check`: probes the live stack and prints the list below.
+
+## Click through
+
+Shopper (storefront, signed in, delivery location set to Kanpur):
+
+- [ ] Home page shows the banner, categories, and the **Buy again** and **Recommended for you** shelves.
+- [ ] Recommendation cards carry a reason chip; the shelves scroll sideways (arrows on desktop, swipe on a phone).
+- [ ] Add an item from a shelf: the button turns into a stepper; + and − change the quantity by one.
+- [ ] Cart page shows **You might have missed**, and it changes after adding a different item.
+- [ ] Search finds a product by name and by meaning (for example "distance sensor").
+- [ ] Checkout places an order with simulated payment; the order page shows its status.
+
+Seller (Seller Hub at vendor.<domain>, a demo store account):
+
+- [ ] The new order appears; move it through accepted, packing and out for delivery.
+- [ ] Live rider location shows on the customer's order page.
+- [ ] The handover code is emailed to the customer; entering it marks the order delivered.
+
+Admin (`tunnel admin`, then http://localhost:8080):
+
+- [ ] Insights show the order funnel and copilot usage.
+- [ ] Approving a product submission works; `/v1/admin` is refused on the public site.
+
+Ops:
+
+- [ ] `status` shows every service at its desired count and the database available.
+- [ ] Screenshots or a short screen recording of each part above, saved before teardown.
+
+## Tear it down
+
+- `destroy` when you are done. The ECR images and the state bucket stay, so the next `up` is quicker.

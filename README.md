@@ -162,6 +162,8 @@ AWS_PROFILE=<profile> bash ops/spaceborn.sh test
 | `spaceborn.sh deploy [service]` | Builds and rolls out new images |
 | `spaceborn.sh stop` / `start` | Scales services to zero and back to save money |
 | `spaceborn.sh migrate` / `seed` | Runs migrations or demo data as one-off tasks |
+| `spaceborn.sh demo-orders [email]` | Loads delivered order history for demo shoppers (and optionally your account) so recommendations have data |
+| `spaceborn.sh demo-check` | Probes the live stack, then prints the click-through list in [`ops/DEMO-CHECKLIST.md`](ops/DEMO-CHECKLIST.md) |
 | `spaceborn.sh tunnel` | Opens the admin panel through SSM |
 | `spaceborn.sh status` | Shows what is running |
 | `down.sh` | Lifts deletion protection, then destroys everything except the image repositories |
@@ -170,7 +172,7 @@ Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unl
 
 ## Current status
 
-- The code is complete and tested; the AWS stack is **down** to save cost. `spaceborn.sh up` brings it back with the latest code.
+- The AWS stack is **down** to save cost. `spaceborn.sh up` brings it back with the latest code and demo data; before showing it, follow [`ops/DEMO-CHECKLIST.md`](ops/DEMO-CHECKLIST.md). RDS Proxy, Redis TLS and the recommender have passed typecheck and unit tests but not yet a live run.
 - **Payments are simulated** during development (`payments_mock = true`). Put the Razorpay keys in Secrets Manager and set it to `false` before taking real orders.
 - **CloudFront** is waiting on AWS account verification. Once AWS approves it, set `enable_cloudfront = true` and run `up`.
 - Demo on Render: [spacebornecomdemo-1.onrender.com](https://spacebornecomdemo-1.onrender.com)
