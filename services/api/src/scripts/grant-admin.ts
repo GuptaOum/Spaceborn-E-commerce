@@ -1,5 +1,8 @@
 import { firebaseAuth, setRoleClaims } from '../auth.js';
+import { eq, sql } from 'drizzle-orm';
+import { db } from '../db/orm.js';
 import { pool } from '../db/pool.js';
+import { users } from '../db/schema.js';
 
 const email = process.argv[2]?.trim().toLowerCase();
 if (!email) {
@@ -8,14 +11,11 @@ if (!email) {
 }
 
 // 1. Check if user already exists in PostgreSQL
-const { rows } = await pool.query<{ id: string }>(
-  `select id from users where lower(email) = $1`,
-  [email],
-);
+const rows = await db.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${email}`);
 
 if (rows.length > 0 && rows[0]) {
   const uid = rows[0].id;
-  await pool.query(`update users set role = 'admin' where id = $1`, [uid]);
+  await db.update(users).set({ role: 'admin' }).where(eq(users.id, uid));
   try {
     await setRoleClaims(uid, 'admin', null);
   } catch {}
@@ -23,16 +23,14 @@ if (rows.length > 0 && rows[0]) {
 } else {
   // Pre-authorize the email in PostgreSQL so when they sign in, they become admin immediately
   const preauthId = `preauth-${Date.now()}`;
-  await pool.query(
-    `insert into users (id, email, full_name, role)
-     values ($1, $2, 'Admin Preauth', 'admin')
-     on conflict (id) do update set role = 'admin'`,
-    [preauthId, email],
-  );
+  await db
+    .insert(users)
+    .values({ id: preauthId, email, fullName: 'Admin Preauth', role: 'admin' })
+    .onConflictDoUpdate({ target: users.id, set: { role: 'admin' } });
   try {
     const user = await firebaseAuth.getUserByEmail(email);
     if (user?.uid) {
-      await pool.query(`update users set id = $1 where id = $2`, [user.uid, preauthId]);
+      await db.update(users).set({ id: user.uid }).where(eq(users.id, preauthId));
       await setRoleClaims(user.uid, 'admin', null);
     }
   } catch {}

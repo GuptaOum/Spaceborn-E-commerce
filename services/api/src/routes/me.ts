@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { currentUser, requireAuth } from '../auth.js';
-import { pool } from '../db/pool.js';
+import { eq, sql } from 'drizzle-orm';
+import { db } from '../db/orm.js';
+import { stores, users } from '../db/schema.js';
 import { parse } from '../errors.js';
 import { phone } from './schemas.js';
 
@@ -10,22 +12,31 @@ meRouter.use(requireAuth);
 
 meRouter.get('/', async (req, res) => {
   const user = currentUser(req);
-  const { rows } = await pool.query(
-    `select u.id, u.email, u.full_name as "fullName", u.phone, u.role,
-            s.id as "storeId", s.status as "storeStatus"
-       from users u left join stores s on s.owner_id = u.id
-      where u.id = $1`,
-    [user.uid],
-  );
-  res.json({ user: { ...rows[0], tokenRole: user.role } });
+  const [row] = await db
+    .select({
+      id: users.id,
+      email: users.email,
+      fullName: users.fullName,
+      phone: users.phone,
+      role: users.role,
+      storeId: stores.id,
+      storeStatus: stores.status,
+    })
+    .from(users)
+    .leftJoin(stores, eq(stores.ownerId, users.id))
+    .where(eq(users.id, user.uid));
+  res.json({ user: { ...row, tokenRole: user.role } });
 });
 
 meRouter.patch('/', async (req, res) => {
   const body = parse(z.object({ fullName: z.string().trim().min(2).max(80).optional(), phone: phone.optional() }), req.body);
-  const { rows } = await pool.query(
-    `update users set full_name = coalesce($2, full_name), phone = coalesce($3, phone)
-      where id = $1 returning id, email, full_name as "fullName", phone, role`,
-    [currentUser(req).uid, body.fullName ?? null, body.phone ?? null],
-  );
-  res.json({ user: rows[0] });
+  const [row] = await db
+    .update(users)
+    .set({
+      fullName: sql`coalesce(${body.fullName ?? null}, ${users.fullName})`,
+      phone: sql`coalesce(${body.phone ?? null}, ${users.phone})`,
+    })
+    .where(eq(users.id, currentUser(req).uid))
+    .returning({ id: users.id, email: users.email, fullName: users.fullName, phone: users.phone, role: users.role });
+  res.json({ user: row });
 });

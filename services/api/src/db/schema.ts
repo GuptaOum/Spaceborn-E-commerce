@@ -258,3 +258,26 @@ export const orderStatusHistory = pgTable('order_status_history', {
   note: text('note'),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
+
+export const productSubmissions = pgTable('product_submissions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  storeId: uuid('store_id').notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  categoryId: text('category_id').notNull(),
+  brand: text('brand'),
+  mpn: text('mpn'),
+  mrp: numeric('mrp', { precision: 10, scale: 2, mode: 'number' }).notNull(),
+  price: numeric('price', { precision: 10, scale: 2, mode: 'number' }).notNull(),
+  stock: integer('stock').notNull(),
+  imageKey: text('image_key').notNull(),
+  status: text('status').notNull().default('pending'),
+  reviewNote: text('review_note'),
+  productId: uuid('product_id'),
+  // pgvector columns. Written with an explicit ::vector cast; similarity search stays in SQL.
+  textEmbedding: text('text_embedding'),
+  embeddingModel: text('embedding_model'),
+  imageEmbedding: text('image_embedding'),
+  imageEmbeddingModel: text('image_embedding_model'),
+  ...timestamps,
+});

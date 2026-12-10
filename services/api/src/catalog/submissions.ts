@@ -3,7 +3,10 @@ import path from 'node:path';
 import type { Response } from 'express';
 import sharp from 'sharp';
 import { bumpCatalog } from '../cache.js';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { db as orm, ormFor } from '../db/orm.js';
 import { pool, withTransaction, type Db } from '../db/pool.js';
+import { categories, inventory, products, productSubmissions as ps, stores, users } from '../db/schema.js';
 import { conflict, notFound, unprocessable } from '../errors.js';
 import { logger } from '../logger.js';
 import { storage } from '../storage.js';
@@ -85,11 +88,32 @@ export interface SubmissionInput {
   imageKey: string;
 }
 
-const COLUMNS = `
-  s.id, s.store_id as "storeId", s.name, s.description, s.category_id as "categoryId", s.brand, s.mpn,
-  s.mrp, s.price, s.stock, s.status, s.review_note as "reviewNote", s.product_id as "productId",
-  s.image_key as "imageKey", s.created_at as "createdAt", s.updated_at as "updatedAt",
-  (select c.name from categories c where c.id = s.category_id) as "categoryName"`;
+const submissionFields = {
+  id: ps.id,
+  storeId: ps.storeId,
+  name: ps.name,
+  description: ps.description,
+  categoryId: ps.categoryId,
+  brand: ps.brand,
+  mpn: ps.mpn,
+  mrp: ps.mrp,
+  price: ps.price,
+  stock: ps.stock,
+  status: ps.status,
+  reviewNote: ps.reviewNote,
+  productId: ps.productId,
+  imageKey: ps.imageKey,
+  createdAt: ps.createdAt,
+  updatedAt: ps.updatedAt,
+  // Qualified by hand: Drizzle drops the table name in one-table selects (see storefront/service.ts).
+  categoryName: sql<string | null>`(select c.name from categories c where c.id = "product_submissions"."category_id")`,
+};
+
+const vector = (v: string | null) => (v === null ? null : sql`${v}::vector`);
+
+/** Admin region limit on the store a submission came from; null means every city. */
+const inCities = (cities: CityScope): SQL | undefined =>
+  cities ? inArray(sql`sb_city_key(${stores.city})`, cities) : undefined;
 
 function present<T extends { mrp: number; price: number; imageKey?: string | null }>(row: T) {
   const { imageKey, ...rest } = row;
@@ -99,9 +123,12 @@ function present<T extends { mrp: number; price: number; imageKey?: string | nul
 // Only categories the admin shows on the website can take new products; a product in a hidden one
 // would be approved and still never appear.
 async function requireCategory(db: Db, categoryId: string) {
-  const { rows } = await db.query<{ is_visible: boolean }>('select is_visible from categories where id = $1', [categoryId]);
-  if (!rows[0]) throw unprocessable('unknown_category', 'Pick a category from the list');
-  if (!rows[0].is_visible) throw unprocessable('category_hidden', 'That category is not on the website right now. Pick another one.');
+  const [category] = await ormFor(db)
+    .select({ isVisible: categories.isVisible })
+    .from(categories)
+    .where(eq(categories.id, categoryId));
+  if (!category) throw unprocessable('unknown_category', 'Pick a category from the list');
+  if (!category.isVisible) throw unprocessable('category_hidden', 'That category is not on the website right now. Pick another one.');
 }
 
 async function vectorsFor(input: SubmissionInput) {
@@ -121,17 +148,26 @@ export async function createSubmission(storeId: string, input: SubmissionInput) 
   ownImageKey(storeId, input.imageKey);
   await requireCategory(pool, input.categoryId);
   const { text, image } = await vectorsFor(input);
-  const { rows } = await pool.query(
-    `insert into product_submissions as s
-       (store_id, name, description, category_id, brand, mrp, price, stock, image_key,
-        text_embedding, embedding_model, image_embedding, image_embedding_model, mpn)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::vector, $11, $12::vector, $13, $14)
-     returning ${COLUMNS}`,
-    [storeId, input.name, input.description, input.categoryId, input.brand ?? null, input.mrp, input.price,
-      input.stock, input.imageKey, toPgVector(text.vector), text.model,
-      image ? toPgVector(image.vector) : null, image?.model ?? null, input.mpn || null],
-  );
-  return present(rows[0]);
+  const [row] = await orm
+    .insert(ps)
+    .values({
+      storeId,
+      name: input.name,
+      description: input.description,
+      categoryId: input.categoryId,
+      brand: input.brand ?? null,
+      mpn: input.mpn || null,
+      mrp: input.mrp,
+      price: input.price,
+      stock: input.stock,
+      imageKey: input.imageKey,
+      textEmbedding: vector(toPgVector(text.vector)),
+      embeddingModel: text.model,
+      imageEmbedding: vector(image ? toPgVector(image.vector) : null),
+      imageEmbeddingModel: image?.model ?? null,
+    })
+    .returning(submissionFields);
+  return present(row!);
 }
 
 export type UpdateSubmissionInput = Omit<SubmissionInput, 'imageKey'> & { imageKey?: string };
@@ -155,39 +191,41 @@ export async function updateSubmission(storeId: string, id: string, input: Updat
     }
   }
 
-  const { rows } = await pool.query(
-    `update product_submissions s set
-       name = $3, description = $4, category_id = $5, brand = $6, mrp = $7, price = $8, stock = $9,
-       image_key = coalesce($10, s.image_key),
-       text_embedding = $11::vector, embedding_model = $12,
-       image_embedding = case when $10::text is not null then $13::vector else s.image_embedding end,
-       image_embedding_model = case when $10::text is not null then $14 else s.image_embedding_model end,
-       mpn = $15,
-       review_note = null,
-       status = 'pending'
-     where s.id = $1 and s.store_id = $2 and s.status in ('pending', 'rejected')
-     returning ${COLUMNS}`,
-    [id, storeId, input.name, input.description, input.categoryId, input.brand ?? null, input.mrp, input.price,
-      input.stock, input.imageKey ?? null, toPgVector(text.vector), text.model,
-      imageVector, imageModel, input.mpn || null],
-  );
-  if (!rows[0]) throw notFound('Submission not found');
-  return present(rows[0]);
+  const [row] = await orm
+    .update(ps)
+    .set({
+      name: input.name,
+      description: input.description,
+      categoryId: input.categoryId,
+      brand: input.brand ?? null,
+      mrp: input.mrp,
+      price: input.price,
+      stock: input.stock,
+      mpn: input.mpn || null,
+      textEmbedding: vector(toPgVector(text.vector)),
+      embeddingModel: text.model,
+      // A new photo brings its own vector; without one the stored photo and vector stay.
+      ...(input.imageKey && { imageKey: input.imageKey, imageEmbedding: vector(imageVector), imageEmbeddingModel: imageModel }),
+      reviewNote: null,
+      status: 'pending',
+    })
+    .where(and(eq(ps.id, id), eq(ps.storeId, storeId), inArray(ps.status, ['pending', 'rejected'])))
+    .returning(submissionFields);
+  if (!row) throw notFound('Submission not found');
+  return present(row);
 }
 
 export async function listStoreSubmissions(storeId: string) {
-  const { rows } = await pool.query(`select ${COLUMNS} from product_submissions s where s.store_id = $1 order by s.created_at desc`, [
-    storeId,
-  ]);
+  const rows = await orm.select(submissionFields).from(ps).where(eq(ps.storeId, storeId)).orderBy(desc(ps.createdAt));
   return rows.map(present);
 }
 
 export async function deleteSubmission(storeId: string, id: string) {
-  const { rowCount } = await pool.query(
-    `delete from product_submissions where id = $1 and store_id = $2 and status = 'pending'`,
-    [id, storeId],
-  );
-  if (!rowCount) throw notFound('Submission not found');
+  const deleted = await orm
+    .delete(ps)
+    .where(and(eq(ps.id, id), eq(ps.storeId, storeId), eq(ps.status, 'pending')))
+    .returning({ id: ps.id });
+  if (!deleted.length) throw notFound('Submission not found');
 }
 
 /** Cities are a lower-cased admin region list; null means no regional restriction. */
@@ -196,13 +234,13 @@ const CITY_FILTER = `($CITIES::text[] is null or sb_city_key(st.city) = any($CIT
 const cityFilter = (param: number) => CITY_FILTER.replaceAll('$CITIES', `$${param}`);
 
 export async function submissionImage(id: string, storeId: string | null, cities: CityScope = null) {
-  const { rows } = await pool.query<{ image_key: string }>(
-    `select s.image_key from product_submissions s join stores st on st.id = s.store_id
-      where s.id = $1 and ($2::uuid is null or s.store_id = $2) and ${cityFilter(3)}`,
-    [id, storeId, cities],
-  );
-  if (!rows[0]) throw notFound('Image not found');
-  return { key: rows[0].image_key, stream: await storage.get(rows[0].image_key) };
+  const [row] = await orm
+    .select({ imageKey: ps.imageKey })
+    .from(ps)
+    .innerJoin(stores, eq(stores.id, ps.storeId))
+    .where(and(eq(ps.id, id), storeId ? eq(ps.storeId, storeId) : undefined, inCities(cities)));
+  if (!row) throw notFound('Image not found');
+  return { key: row.imageKey, stream: await storage.get(row.imageKey) };
 }
 
 export interface SimilarMatch {
@@ -428,18 +466,18 @@ export async function findSimilar(db: Db, submissionId: string, cities: CityScop
     .slice(0, 8);
 }
 
+const adminSubmissionQuery = () =>
+  orm
+    .select({ ...submissionFields, storeName: stores.name, city: stores.city, ownerEmail: users.email })
+    .from(ps)
+    .innerJoin(stores, eq(stores.id, ps.storeId))
+    .innerJoin(users, eq(users.id, stores.ownerId))
+    .$dynamic();
+
 export async function getAdminSubmission(id: string, cities: CityScope = null) {
-  const { rows } = await pool.query(
-    `select ${COLUMNS}, st.name as "storeName", st.city, u.email as "ownerEmail"
-       from product_submissions s
-       join stores st on st.id = s.store_id
-       join users u on u.id = st.owner_id
-      where s.id = $1 and ${cityFilter(2)}`,
-    [id, cities],
-  );
-  if (!rows[0]) throw notFound('Submission not found');
-  const row = rows[0];
-  return { ...present(row), storeName: row.storeName as string, city: row.city as string, ownerEmail: row.ownerEmail as string | null };
+  const [row] = await adminSubmissionQuery().where(and(eq(ps.id, id), inCities(cities)));
+  if (!row) throw notFound('Submission not found');
+  return { ...present(row), storeName: row.storeName, city: row.city, ownerEmail: row.ownerEmail };
 }
 
 export async function listAdminSubmissions(
@@ -449,17 +487,17 @@ export async function listAdminSubmissions(
   cities: CityScope = null,
   categoryId: string | null = null,
 ) {
-  const { rows } = await pool.query(
-    `select ${COLUMNS}, st.name as "storeName", st.city, u.email as "ownerEmail"
-       from product_submissions s
-       join stores st on st.id = s.store_id
-       join users u on u.id = st.owner_id
-      where ($1::submission_status is null or s.status = $1) and ${cityFilter(4)}
-        and ($5::text is null or s.category_id = $5)
-      order by s.created_at desc
-      limit $2 offset $3`,
-    [status, limit, offset, cities, categoryId],
-  );
+  const rows = await adminSubmissionQuery()
+    .where(
+      and(
+        status ? eq(ps.status, status) : undefined,
+        inCities(cities),
+        categoryId ? eq(ps.categoryId, categoryId) : undefined,
+      ),
+    )
+    .orderBy(desc(ps.createdAt))
+    .limit(limit)
+    .offset(offset);
   return rows.map((row) => ({ ...present(row), storeName: row.storeName, city: row.city, ownerEmail: row.ownerEmail }));
 }
 
@@ -495,10 +533,12 @@ export async function approveSubmission(
     let productId = mergeIntoProductId;
     let toppedUp = false;
     if (productId) {
-      const product = await c.query<{ mrp: string; category_id: string; mpn_key: string | null }>(
-        'select mrp, category_id, mpn_key from products where id = $1 and is_active',
-        [productId],
-      );
+      const product = {
+        rows: await ormFor(c)
+          .select({ mrp: products.mrp, category_id: products.categoryId, mpn_key: sql<string | null>`${products}.mpn_key` })
+          .from(products)
+          .where(and(eq(products.id, productId), eq(products.isActive, true))),
+      };
       if (!product.rows[0]) throw notFound('Product not found');
       // The customer sees the catalog product's MRP, so the attached offer must sit under it, the
       // same rule a vendor meets when pricing from inventory.
@@ -536,7 +576,7 @@ export async function approveSubmission(
       if (sub.mpn && !product.rows[0].mpn_key) {
         await c.query('savepoint mpn');
         try {
-          await c.query('update products set mpn = $2 where id = $1', [productId, sub.mpn]);
+          await ormFor(c).update(products).set({ mpn: sub.mpn }).where(eq(products.id, productId));
           await c.query('release savepoint mpn');
         } catch (err) {
           // Another product of the same brand already carries it; the attach still goes through.
@@ -588,15 +628,14 @@ export async function approveSubmission(
     }
 
     if (!toppedUp) {
-      await c.query(
-        `insert into inventory (store_id, product_id, price, stock, is_listed) values ($1, $2, $3, $4, true)`,
-        [sub.store_id, productId, sub.price, sub.stock],
-      );
+      await ormFor(c)
+        .insert(inventory)
+        .values({ storeId: sub.store_id, productId: productId!, price: Number(sub.price), stock: sub.stock, isListed: true });
     }
-    await c.query(
-      `update product_submissions set status = 'approved', product_id = $2, category_id = $3, review_note = null where id = $1`,
-      [id, productId, sub.category_id],
-    );
+    await ormFor(c)
+      .update(ps)
+      .set({ status: 'approved', productId, categoryId: sub.category_id, reviewNote: null })
+      .where(eq(ps.id, id));
     return {
       id,
       status: 'approved' as const,
