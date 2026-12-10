@@ -99,8 +99,13 @@ data "aws_subnets" "msk" {
   }
 }
 
-data "aws_security_group" "kafka" {
-  name = "${local.name}-kafka"
+# Plural lookups: they return nothing instead of failing, so `destroy` still runs after the main
+# stack has already deleted the subnets and security group.
+data "aws_security_groups" "kafka" {
+  filter {
+    name   = "group-name"
+    values = ["${local.name}-kafka"]
+  }
 }
 
 resource "aws_cloudwatch_log_group" "msk" {
@@ -130,7 +135,7 @@ resource "aws_msk_cluster" "kafka" {
   broker_node_group_info {
     instance_type   = var.msk_instance_type
     client_subnets  = sort(data.aws_subnets.msk.ids)
-    security_groups = [data.aws_security_group.kafka.id]
+    security_groups = data.aws_security_groups.kafka.ids
 
     storage_info {
       ebs_storage_info {
@@ -170,6 +175,10 @@ resource "aws_msk_cluster" "kafka" {
     precondition {
       condition     = length(data.aws_subnets.msk.ids) == 3
       error_message = "Expected the main stack's three MSK subnets (tag Tier=msk). Create them first: ops/spaceborn.sh up does."
+    }
+    precondition {
+      condition     = length(data.aws_security_groups.kafka.ids) == 1
+      error_message = "Expected the main stack's ${local.name}-kafka security group. Create it first: ops/spaceborn.sh up does."
     }
   }
 }

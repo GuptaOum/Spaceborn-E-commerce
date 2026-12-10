@@ -25,8 +25,9 @@
 #                      checklist from ops/DEMO-CHECKLIST.md.
 #   grant-admin EMAIL  Give an account admin access.
 #   status             Show task counts, the database state and the public URLs.
-#   destroy            terraform destroy (main stack and Kafka together), keeping the state bucket, ECR
+#   destroy [--yes]    terraform destroy (main stack and Kafka together), keeping the state bucket, ECR
 #                      images and the two CloudFront distributions (so the URLs never change).
+#                      Deleted secrets are restored by the next up. --yes skips the confirmation.
 #   tunnel [admin|db]  Port-forward the admin panel (8080) or Postgres (5433) over SSM.
 #   test               Run the API tests, database integration tests included, on CodeBuild against a
 #                      throwaway Postgres. Sends the working tree, so uncommitted changes are tested.
@@ -81,6 +82,13 @@ kf() { terraform -chdir="$KAFKA_DIR" "$@"; }
 kafka_init() {
   kf init -input=false -reconfigure -backend-config="bucket=$(state_bucket)" >/dev/null
 }
+# The live cluster's TLS brokers, or nothing when the Kafka stack is not up. Needs kafka_init.
+kafka_brokers() {
+  local brokers
+  brokers="$(kf output -raw bootstrap_brokers_tls 2>/dev/null || true)"
+  [[ "$brokers" == *"No outputs"* || "$brokers" == *"Warning"* ]] && brokers=""
+  printf '%s' "$brokers"
+}
 
 # Values this script manages live in terraform/ops.auto.tfvars (gitignored). Terraform loads it on
 # every run, so even a plain `terraform apply` keeps the deployed image tag, the Kafka brokers and
@@ -96,6 +104,7 @@ set_tfvar() {
   unset_tfvar "$1"
   printf '%s = %s\n' "$1" "$2" >>"$OPS_TFVARS"
 }
+kafka_attached() { [[ -f "$OPS_TFVARS" ]] && grep -q '^kafka_bootstrap = ' "$OPS_TFVARS"; }
 
 head_tag() { echo "git-$(git -C "$ROOT" rev-parse --short HEAD)"; }
 
@@ -264,6 +273,8 @@ scale_services() {
     name="${entry%%:*}"
     count=0
     [[ "$mode" == "up" ]] && count="${entry##*:}"
+    # Without brokers the consumers only crash-loop; kafka-attach starts them.
+    if [[ "$name" == consumer || "$name" == rider-stream ]] && ! kafka_attached; then count=0; fi
     aws_ ecs update-service --cluster "$CLUSTER" --service "$name" --desired-count "$count" \
       --query 'service.serviceName' --output text >/dev/null
     echo "  $name -> $count"
@@ -315,10 +326,14 @@ cmd_up() {
   tag="$(head_tag)"
   tf_init
   kafka_init
-  info "Re-attaching the kept CloudFront distributions"
-  adopt_cloudfront
-  # A destroyed cluster's brokers are gone; the new ones are attached at the end.
-  unset_tfvar kafka_bootstrap
+  info "Re-attaching the kept CloudFront distributions, ECR repositories and secrets"
+  adopt_kept
+  # A destroyed cluster's brokers are gone and the new ones are attached at the end. On a stack that
+  # is still up (say, switching to --demo) keep the live brokers, or this apply would cut the
+  # services off Kafka and the consumers would crash-loop until the end.
+  local brokers
+  brokers="$(kafka_brokers)"
+  if [[ -n "$brokers" ]]; then set_tfvar kafka_bootstrap "\"$brokers\""; else unset_tfvar kafka_bootstrap; fi
   set_tfvar image_tag "\"$tag\""
 
   info "[1/5] The subnets and security group Kafka needs, and the image build project (1-2 minutes)"
@@ -363,8 +378,8 @@ cmd_up() {
 cmd_kafka_attach() {
   local brokers
   kafka_init
-  brokers="$(kf output -raw bootstrap_brokers_tls 2>/dev/null || true)"
-  if [[ -z "$brokers" || "$brokers" == *"No outputs"* ]]; then
+  brokers="$(kafka_brokers)"
+  if [[ -z "$brokers" ]]; then
     info "Creating the Kafka cluster (MSK takes 20-30 minutes)"
     kf apply -auto-approve -input=false -var "aws_account_id=$(account_id)"
     brokers="$(kf output -raw bootstrap_brokers_tls)"
@@ -492,7 +507,7 @@ cmd_deploy() {
 
   info "Pointing the task definitions at $tag"
   tf_init
-  adopt_cloudfront
+  adopt_kept
   set_tfvar image_tag "\"$tag\""
   tf apply -auto-approve -input=false
 
@@ -561,21 +576,34 @@ cmd_status() {
 cmd_destroy() {
   printf '\033[31m%s\033[0m\n' "This deletes the VPC, load balancers, NAT gateway, RDS, MSK, Redis and all ECS services."
   warn "The Terraform state bucket, the ECR images and the two CloudFront distributions are kept."
-  local answer
-  read -r -p "Type the word destroy to continue: " answer
-  [[ "$answer" == "destroy" ]] || { echo "Cancelled."; return; }
-  local kafka_pid kafka_log="$KAFKA_DIR/destroy.log"
+  if [[ "${1:-}" != "--yes" ]]; then
+    local answer
+    read -r -p "Type the word destroy to continue: " answer
+    [[ "$answer" == "destroy" ]] || { echo "Cancelled."; return; }
+  fi
+  local kafka_pid kafka_log="$KAFKA_DIR/destroy.log" address protected=()
   tf_init
   kafka_init
-  release_cloudfront
+  info "Keeping the CloudFront distributions and ECR repositories"
+  release_kept
+  # Production keeps deletion protection on the database, load balancer and DynamoDB table, and RDS
+  # takes a final snapshot. Lift both first, or destroy stops halfway with those still billing. Only
+  # what is still in state is targeted, so a re-run after a partial destroy creates nothing.
+  for address in aws_db_instance.main aws_lb.public aws_dynamodb_table.ai_memory; do
+    _in_state "$address" && protected+=("-target=$address")
+  done
+  if ((${#protected[@]})); then
+    info "Lifting deletion protection"
+    tf apply -auto-approve -input=false -var allow_teardown=true "${protected[@]}"
+  fi
   info "Deleting Kafka in the background (log: terraform/kafka/destroy.log)"
   kf destroy -auto-approve -input=false -no-color -var "aws_account_id=$(account_id)" >"$kafka_log" 2>&1 &
   kafka_pid=$!
-  if ! tf destroy -auto-approve -input=false; then
+  if ! tf destroy -auto-approve -input=false -var allow_teardown=true; then
     # Usually the Kafka subnets, still in use until MSK finishes deleting.
     warn "The main stack is not fully gone yet. Waiting for Kafka to finish deleting, then retrying."
     wait "$kafka_pid" || die "Kafka destroy failed: terraform/kafka/destroy.log"
-    tf destroy -auto-approve -input=false
+    tf destroy -auto-approve -input=false -var allow_teardown=true
   else
     wait "$kafka_pid" || die "Kafka destroy failed: terraform/kafka/destroy.log"
   fi
@@ -659,7 +687,7 @@ case "${1:-}" in
   demo-check) cmd_demo_check ;;
   grant-admin) cmd_grant_admin "${2:-}" ;;
   status) cmd_status ;;
-  destroy) cmd_destroy ;;
+  destroy) cmd_destroy "${2:-}" ;;
   tunnel) cmd_tunnel "${2:-admin}" ;;
   secrets) cmd_secrets "${2:-}" ;;
   test) cmd_test ;;

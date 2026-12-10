@@ -335,7 +335,10 @@ resource "aws_cloudwatch_metric_alarm" "dead_letter" {
 }
 
 # The consumer service must keep running, or analytics silently stop and the broker backlog grows.
+# Both "not running" alarms exist only once Kafka is attached: before that the consumers are at zero
+# on purpose, and every `up` would email an alarm for the 20-30 minutes MSK takes.
 resource "aws_cloudwatch_metric_alarm" "consumer_down" {
+  count               = var.kafka_bootstrap == "" ? 0 : 1
   alarm_name          = "${local.name}-consumer-not-running"
   alarm_description   = "No consumer task is running."
   namespace           = "ECS/ContainerInsights"
@@ -355,6 +358,7 @@ resource "aws_cloudwatch_metric_alarm" "consumer_down" {
 
 # Without the rider-stream service, customers' delivery maps stop moving.
 resource "aws_cloudwatch_metric_alarm" "rider_stream_down" {
+  count               = var.kafka_bootstrap == "" ? 0 : 1
   alarm_name          = "${local.name}-rider-stream-not-running"
   alarm_description   = "No rider-stream task is running, so live delivery positions are not saved or pushed."
   namespace           = "ECS/ContainerInsights"

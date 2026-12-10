@@ -132,9 +132,9 @@ locals {
       aws_cloudwatch_metric_alarm.db_storage.arn,
       aws_cloudwatch_metric_alarm.outbox_gave_up.arn,
       aws_cloudwatch_metric_alarm.dead_letter.arn,
-      aws_cloudwatch_metric_alarm.consumer_down.arn,
-      aws_cloudwatch_metric_alarm.rider_stream_down.arn,
     ],
+    aws_cloudwatch_metric_alarm.consumer_down[*].arn,
+    aws_cloudwatch_metric_alarm.rider_stream_down[*].arn,
     aws_cloudwatch_metric_alarm.db_proxy_borrow_latency[*].arn,
   )
   kafka_name = "${local.name}-kafka"
