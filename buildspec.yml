@@ -4,6 +4,8 @@ version: 0.2
 # Required environment variables (set on the CodeBuild project):
 #   AWS_ACCOUNT_ID, IMAGE_TAG, NEXT_PUBLIC_FIREBASE_API_KEY, NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
 #   NEXT_PUBLIC_FIREBASE_PROJECT_ID, NEXT_PUBLIC_FIREBASE_APP_ID, NEXT_PUBLIC_VENDOR_HUB_URL
+# Optional: BUILD_ONLY, the images to build (for example "api storefront"); default all six.
+# ops/spaceborn.sh sets it to the images whose code changed and re-tags the others in ECR.
 # NEXT_PUBLIC_* values are inlined at build time, so a missing one ships its source-code fallback
 # (which for the vendor hub URL was localhost) to real browsers.
 
@@ -16,17 +18,23 @@ phases:
     commands:
       - REGISTRY="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com"
       - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
-      - echo "Building tag $IMAGE_TAG"
+      - ONLY="${BUILD_ONLY:-api copilot cad-worker storefront vendor-hub admin-panel}"
+      - echo "Building $ONLY as $IMAGE_TAG"
       - test -n "$NEXT_PUBLIC_VENDOR_HUB_URL" || { echo "NEXT_PUBLIC_VENDOR_HUB_URL is not set"; exit 1; }
   build:
     commands:
-      - docker build -f services/api/Dockerfile -t "$REGISTRY/spaceborn/api:$IMAGE_TAG" .
-      - docker build -f services/copilot/Dockerfile -t "$REGISTRY/spaceborn/copilot:$IMAGE_TAG" .
-      - docker build -f services/cad-worker/Dockerfile -t "$REGISTRY/spaceborn/cad-worker:$IMAGE_TAG" .
+      - |
+        set -e
+        for spec in api:services/api copilot:services/copilot cad-worker:services/cad-worker; do
+          repo="${spec%%:*}"
+          case " $ONLY " in *" $repo "*) ;; *) continue ;; esac
+          docker build -f "${spec#*:}/Dockerfile" -t "$REGISTRY/spaceborn/$repo:$IMAGE_TAG" .
+        done
       - |
         set -e
         for app in customer-storefront:storefront vendor-hub:vendor-hub admin-panel:admin-panel; do
           dir="${app%%:*}"; repo="${app##*:}"
+          case " $ONLY " in *" $repo "*) ;; *) continue ;; esac
           docker build -f "apps/$dir/Dockerfile" \
             --build-arg NEXT_PUBLIC_FIREBASE_API_KEY="$NEXT_PUBLIC_FIREBASE_API_KEY" \
             --build-arg NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN="$NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN" \
@@ -38,5 +46,5 @@ phases:
   post_build:
     commands:
       - set -e
-      - for repo in api copilot cad-worker storefront vendor-hub admin-panel; do docker push "$REGISTRY/spaceborn/$repo:$IMAGE_TAG" || exit 1; done
+      - for repo in $ONLY; do docker push "$REGISTRY/spaceborn/$repo:$IMAGE_TAG" || exit 1; done
       - echo "Pushed $IMAGE_TAG"

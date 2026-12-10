@@ -28,7 +28,7 @@ resource "aws_service_discovery_service" "internal" {
 
 locals {
   internal_domain = aws_service_discovery_private_dns_namespace.internal.name
-  kafka_bootstrap = aws_msk_cluster.kafka.bootstrap_brokers_tls
+  kafka_bootstrap = var.kafka_bootstrap
   copilot_url     = "http://copilot.${local.internal_domain}:8000"
   # "global.amazon.nova-2-lite-v1:0" -> "amazon.nova-2-lite-v1:0"
   copilot_base_model = replace(var.copilot_model_id, "/^(global|us|eu|apac|jp|au)\\./", "")
@@ -85,73 +85,10 @@ resource "aws_security_group" "kafka" {
 }
 
 # ---------------------------------------------------------------------------------------------
-# Amazon MSK: three brokers in three AZs. Every partition has three copies and a write is acknowledged
-# only once two of them have it (acks=all, min.insync.replicas=2), so losing a broker or an AZ loses
-# no events. Clients connect over TLS inside the VPC; the security group limits who can connect.
-
-resource "aws_cloudwatch_log_group" "msk" {
-  name              = "/msk/${local.name}"
-  retention_in_days = var.log_retention_days
-}
-
-resource "aws_msk_configuration" "kafka" {
-  name           = "${local.name}-kafka"
-  kafka_versions = [var.msk_kafka_version]
-
-  server_properties = <<-EOT
-    auto.create.topics.enable = true
-    default.replication.factor = 3
-    min.insync.replicas = 2
-    num.partitions = 3
-    log.retention.hours = 168
-    unclean.leader.election.enable = false
-  EOT
-}
-
-resource "aws_msk_cluster" "kafka" {
-  cluster_name           = "${local.name}-kafka"
-  kafka_version          = var.msk_kafka_version
-  number_of_broker_nodes = 3
-
-  broker_node_group_info {
-    instance_type   = var.msk_instance_type
-    client_subnets  = aws_subnet.msk[*].id
-    security_groups = [aws_security_group.kafka.id]
-
-    storage_info {
-      ebs_storage_info {
-        volume_size = var.msk_volume_gb
-      }
-    }
-  }
-
-  configuration_info {
-    arn      = aws_msk_configuration.kafka.arn
-    revision = aws_msk_configuration.kafka.latest_revision
-  }
-
-  encryption_info {
-    encryption_in_transit {
-      client_broker = "TLS"
-      in_cluster    = true
-    }
-  }
-
-  client_authentication {
-    unauthenticated = true
-  }
-
-  logging_info {
-    broker_logs {
-      cloudwatch_logs {
-        enabled   = true
-        log_group = aws_cloudwatch_log_group.msk.name
-      }
-    }
-  }
-
-  tags = { Name = "${local.name}-kafka" }
-}
+# Amazon MSK lives in its own state (terraform/kafka) so it can be created alongside this stack:
+# it takes 20-30 minutes and nothing else needs to wait for it. This stack keeps the subnets and
+# security group it runs in, and gets the broker addresses through var.kafka_bootstrap. Until they
+# are set, events wait in the outbox and the consumers stay at zero tasks.
 
 # ---------------------------------------------------------------------------------------------
 # DynamoDB: copilot conversation memory (one item per conversation, expired by TTL)

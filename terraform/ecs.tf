@@ -185,6 +185,9 @@ locals {
   ]
 
   image = { for k, repo in aws_ecr_repository.app : k => "${repo.repository_url}:${var.image_tag}" }
+  # Consumers start at zero until Kafka is attached (desired_count is not managed after creation;
+  # ops/spaceborn.sh kafka-attach scales them up).
+  consumer_count = var.kafka_bootstrap == "" ? 0 : 1
 
   # `discovery` registers the tasks as <name>.spaceborn.internal. `min_healthy`/`max_percent` control
   # rolling deploys. Kafka is Amazon MSK (streams_ai.tf), not an ECS service.
@@ -214,7 +217,7 @@ locals {
       environment = concat(local.backend_environment, [{ name = "CONSUMER_GROUPS", value = "analytics,recommender,seller-alerts,trending" }])
       secrets     = local.backend_secrets
       task_role   = aws_iam_role.backend_task.arn, sg = aws_security_group.worker.id
-      desired     = 1, target_groups = []
+      desired     = local.consumer_count, target_groups = []
       discovery   = null, min_healthy = 0, max_percent = 100
     }
     rider-stream = {
@@ -223,7 +226,7 @@ locals {
       environment = concat(local.backend_environment, [{ name = "CONSUMER_GROUPS", value = "rider-tracking" }])
       secrets     = local.backend_secrets
       task_role   = aws_iam_role.backend_task.arn, sg = aws_security_group.worker.id
-      desired     = 1, target_groups = []
+      desired     = local.consumer_count, target_groups = []
       discovery   = null, min_healthy = 0, max_percent = 100
     }
     copilot = {

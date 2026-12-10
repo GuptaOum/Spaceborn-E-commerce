@@ -4,13 +4,19 @@
 # Usage: ops/spaceborn.sh <command> [argument]
 #
 #   bootstrap          Create the Terraform state bucket in the current AWS account (run once per account).
-#   up                 Bring a destroyed stack back: re-attach the kept CloudFront distributions (same
-#                      URLs as before), terraform apply, build and deploy, then load the demo data.
+#   up [--demo|--full] Bring a destroyed stack back. Kafka (MSK, 20-30 min) is created in the background
+#                      while the rest comes up; images unchanged since an earlier build are re-tagged
+#                      instead of rebuilt. The site works in about 15-18 minutes; live alerts, rider
+#                      tracking and trending join when Kafka is ready (events wait in the outbox).
+#                      --demo: single-AZ database and Redis, one NAT gateway (cheaper, a bit faster).
+#                      --full: back to terraform.tfvars (Multi-AZ). Without a flag the last choice stays.
+#   kafka-attach       Create Kafka if it is missing, give the services its brokers, start the consumers.
 #   stop               Scale every ECS service to 0, stop RDS and the bastion. The VPC, NAT gateway,
 #                      load balancers, MSK and Redis keep running (and billing).
 #   start              Start RDS and the bastion, scale the services back up.
-#   deploy [tag]       Package the committed code, build the images on CodeBuild, apply Terraform with
-#                      the new tag, run migrations, then roll the services. Tag defaults to git-<sha>.
+#   deploy [tag]       Build the images whose code changed on CodeBuild (re-tag the rest), apply Terraform
+#                      with the new tag, run migrations, then roll the services. Tag defaults to git-<sha>.
+#                      FULL_REBUILD=1 rebuilds all six (for example after changing the domain).
 #   migrate            Run database migrations only.
 #   seed               Load demo categories, products and three demo stores.
 #   demo-orders [EMAIL] Load delivered order history for demo shoppers so recommendations have data.
@@ -19,8 +25,8 @@
 #                      checklist from ops/DEMO-CHECKLIST.md.
 #   grant-admin EMAIL  Give an account admin access.
 #   status             Show task counts, the database state and the public URLs.
-#   destroy            terraform destroy, keeping the state bucket, ECR images and the two CloudFront
-#                      distributions (so the storefront and vendor URLs never change).
+#   destroy            terraform destroy (main stack and Kafka together), keeping the state bucket, ECR
+#                      images and the two CloudFront distributions (so the URLs never change).
 #   tunnel [admin|db]  Port-forward the admin panel (8080) or Postgres (5433) over SSM.
 #   test               Run the API tests, database integration tests included, on CodeBuild against a
 #                      throwaway Postgres. Sends the working tree, so uncommitted changes are tested.
@@ -55,7 +61,7 @@ ok() { printf '\033[32m%s\033[0m\n' "$*"; }
 warn() { printf '\033[33m%s\033[0m\n' "$*"; }
 die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; exit "${1:-0}"; }
 
 aws_() { aws --region "$REGION" "$@"; }
 tf() { terraform -chdir="$TF_DIR" "$@"; }
@@ -67,6 +73,143 @@ state_bucket() { echo "spaceborn-tfstate-$(account_id)"; }
 # The backend bucket is per account, so it is passed at init time instead of being hard-coded.
 tf_init() {
   tf init -input=false -reconfigure -backend-config="bucket=$(state_bucket)" >/dev/null
+}
+
+# Kafka (Amazon MSK) has its own small state so it can be created alongside the main stack.
+KAFKA_DIR="$TF_DIR/kafka"
+kf() { terraform -chdir="$KAFKA_DIR" "$@"; }
+kafka_init() {
+  kf init -input=false -reconfigure -backend-config="bucket=$(state_bucket)" >/dev/null
+}
+
+# Values this script manages live in terraform/ops.auto.tfvars (gitignored). Terraform loads it on
+# every run, so even a plain `terraform apply` keeps the deployed image tag, the Kafka brokers and
+# the demo profile.
+OPS_TFVARS="$TF_DIR/ops.auto.tfvars"
+unset_tfvar() {
+  [[ -f "$OPS_TFVARS" ]] || return 0
+  local rest
+  rest="$(grep -v "^$1 = " "$OPS_TFVARS" || true)"
+  if [[ -n "$rest" ]]; then printf '%s\n' "$rest" >"$OPS_TFVARS"; else rm -f "$OPS_TFVARS"; fi
+}
+set_tfvar() {
+  unset_tfvar "$1"
+  printf '%s = %s\n' "$1" "$2" >>"$OPS_TFVARS"
+}
+
+head_tag() { echo "git-$(git -C "$ROOT" rev-parse --short HEAD)"; }
+
+# repository:source folder. The Node images also copy the root lockfile and packages/web-core.
+IMAGES="api:services/api copilot:services/copilot cad-worker:services/cad-worker storefront:apps/customer-storefront vendor-hub:apps/vendor-hub admin-panel:apps/admin-panel"
+image_paths() {
+  case "$1" in
+    copilot | cad-worker) echo "$2" ;;
+    *) echo "$2 package.json package-lock.json packages/web-core" ;;
+  esac
+}
+
+image_exists() {
+  aws_ ecr describe-images --repository-name "spaceborn/$1" --image-ids "imageTag=$2" >/dev/null 2>&1
+}
+
+# The newest git-<sha> image of a repository built from a commit whose files for that image are the
+# same as HEAD's, so it can be reused as is.
+reusable_tag() {
+  local repo="$1" paths="$2" t sha
+  for t in $(aws_ ecr describe-images --repository-name "spaceborn/$repo" \
+    --query 'sort_by(imageDetails,&imagePushedAt)[].imageTags[]' --output text 2>/dev/null | tr '\t' '\n' | grep '^git-' | tac); do
+    sha="${t#git-}"
+    git -C "$ROOT" cat-file -e "$sha^{commit}" 2>/dev/null || continue
+    # shellcheck disable=SC2086
+    if git -C "$ROOT" diff --quiet "$sha" HEAD -- $paths; then
+      echo "$t"
+      return
+    fi
+  done
+}
+
+# Adds a tag to an existing image without pulling or pushing layers (seconds, not minutes).
+retag_image() {
+  local repo="$1" from="$2" to="$3" manifest media
+  manifest="$(aws_ ecr batch-get-image --repository-name "spaceborn/$repo" --image-ids "imageTag=$from" --query 'images[0].imageManifest' --output text)"
+  media="$(aws_ ecr batch-get-image --repository-name "spaceborn/$repo" --image-ids "imageTag=$from" --query 'images[0].imageManifestMediaType' --output text)"
+  aws_ ecr put-image --repository-name "spaceborn/$repo" --image-tag "$to" \
+    --image-manifest "$manifest" --image-manifest-media-type "$media" >/dev/null
+}
+
+vendor_hub_url() {
+  local url domain
+  url="$(tf_output vendor_url)"
+  if [[ -z "$url" ]]; then
+    domain="$(sed -nE 's/^[[:space:]]*domain_name[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$TF_DIR/terraform.tfvars" | head -n1)"
+    [[ -n "$domain" ]] && url="https://vendor.$domain"
+  fi
+  [[ -n "$url" ]] || die "Cannot tell the vendor hub URL (no Terraform output and no domain_name)."
+  echo "$url"
+}
+
+# Gets every image to tag $1: already there, re-tagged from an unchanged earlier build, or built on
+# CodeBuild. Sets BUILD_ID to the started build (empty when nothing needs building); it does not wait.
+BUILD_ID=""
+prepare_images() {
+  local tag="$1" entry repo dir from build="" zip build_bucket vendor_url
+  BUILD_ID=""
+  for entry in $IMAGES; do
+    repo="${entry%%:*}"
+    dir="${entry#*:}"
+    if image_exists "$repo" "$tag"; then
+      echo "  $repo: $tag already built"
+      continue
+    fi
+    from=""
+    [[ "${FULL_REBUILD:-}" == 1 ]] || from="$(reusable_tag "$repo" "$(image_paths "$repo" "$dir")")"
+    if [[ -n "$from" ]]; then
+      retag_image "$repo" "$from" "$tag"
+      echo "  $repo: unchanged since $from, re-tagged"
+    else
+      build+="${build:+ }$repo"
+    fi
+  done
+  [[ -n "$build" ]] || return 0
+
+  if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then
+    warn "Uncommitted changes are not deployed: the build uses the last commit only."
+  fi
+  build_bucket="spaceborn-build-$(account_id)"
+  zip="$(mktemp -u).zip"
+  git -C "$ROOT" archive --format=zip -o "$zip" HEAD
+  aws_ s3 cp "$zip" "s3://$build_bucket/src.zip" --only-show-errors
+  rm -f "$zip"
+  # The vendor hub URL is inlined into the storefront at build time.
+  vendor_url="$(vendor_hub_url)"
+  info "Building $build on CodeBuild as $tag (vendor hub: $vendor_url)"
+  BUILD_ID="$(aws_ codebuild start-build --project-name "$BUILD_PROJECT" \
+    --environment-variables-override "name=IMAGE_TAG,value=$tag,type=PLAINTEXT" \
+    "name=NEXT_PUBLIC_VENDOR_HUB_URL,value=$vendor_url,type=PLAINTEXT" "name=BUILD_ONLY,value=$build,type=PLAINTEXT" \
+    --query 'build.id' --output text)"
+}
+
+wait_build() {
+  local build_id="$1" status stream
+  while :; do
+    sleep 20
+    status="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].buildStatus' --output text)"
+    echo "  build $status"
+    [[ "$status" == "IN_PROGRESS" ]] || break
+  done
+  if [[ "$status" != "SUCCEEDED" ]]; then
+    stream="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].logs.streamName' --output text)"
+    die "Build $status. Logs: aws logs tail /aws/codebuild/$BUILD_PROJECT --log-stream-names $stream --region $REGION"
+  fi
+}
+
+roll_services() {
+  local entry
+  for entry in $SERVICES; do
+    aws_ ecs update-service --cluster "$CLUSTER" --service "${entry%%:*}" --force-new-deployment \
+      --query 'service.serviceName' --output text >/dev/null
+    echo "  ${entry%%:*}"
+  done
 }
 
 # shellcheck source=cloudfront-keep.sh
@@ -152,17 +295,90 @@ cmd_bootstrap() {
 }
 
 cmd_up() {
+  local profile="${1:-}" tag kafka_pid kafka_log start=$SECONDS
+  case "$profile" in
+    --demo)
+      set_tfvar db_multi_az false
+      set_tfvar redis_multi_az false
+      set_tfvar single_nat_gateway true
+      info "Demo profile: single-AZ database and Redis, one NAT gateway"
+      ;;
+    --full)
+      unset_tfvar db_multi_az
+      unset_tfvar redis_multi_az
+      unset_tfvar single_nat_gateway
+      info "Full profile: as terraform.tfvars sets it"
+      ;;
+    "") ;;
+    *) die "Usage: ops/spaceborn.sh up [--demo|--full]" ;;
+  esac
+  tag="$(head_tag)"
   tf_init
+  kafka_init
   info "Re-attaching the kept CloudFront distributions"
   adopt_cloudfront
-  info "Creating the stack (MSK takes 20-30 minutes, RDS about 10)"
+  # A destroyed cluster's brokers are gone; the new ones are attached at the end.
+  unset_tfvar kafka_bootstrap
+  set_tfvar image_tag "\"$tag\""
+
+  info "[1/5] The subnets and security group Kafka needs, and the image build project (1-2 minutes)"
+  tf apply -auto-approve -input=false \
+    -target=aws_route_table_association.msk -target=aws_security_group.kafka \
+    -target=aws_codebuild_project.build -target=aws_iam_role_policy.codebuild \
+    -target=aws_s3_bucket_public_access_block.build -target=aws_s3_bucket_server_side_encryption_configuration.build
+
+  kafka_log="$KAFKA_DIR/apply.log"
+  info "[2/5] Kafka (MSK, 20-30 minutes) starts in the background. Log: terraform/kafka/apply.log"
+  kf apply -auto-approve -input=false -no-color -var "aws_account_id=$(account_id)" >"$kafka_log" 2>&1 &
+  kafka_pid=$!
+
+  info "[3/5] Images for $tag"
+  prepare_images "$tag"
+
+  info "[4/5] The rest of the stack: database, Redis, load balancers, services (about 15 minutes)"
   tf apply -auto-approve -input=false
-  cmd_deploy ""
+  if [[ -n "$BUILD_ID" ]]; then
+    info "Waiting for the image build"
+    wait_build "$BUILD_ID"
+    info "Restarting the services on the new images"
+    roll_services
+  fi
+  cmd_migrate
   cmd_seed
   cmd_demo_orders ""
   echo
+  ok "The site is up after $(((SECONDS - start) / 60)) minutes."
   ok "Storefront: $(tf_output storefront_url)"
   ok "Vendor hub: $(tf_output vendor_url)"
+
+  info "[5/5] Waiting for Kafka; live seller alerts, rider tracking and trending start when it is ready"
+  if ! wait "$kafka_pid"; then
+    tail -n 20 "$kafka_log"
+    die "Kafka did not come up (full log: terraform/kafka/apply.log). The site keeps working; retry with: ops/spaceborn.sh kafka-attach"
+  fi
+  cmd_kafka_attach
+  ok "Everything is up after $(((SECONDS - start) / 60)) minutes."
+}
+
+cmd_kafka_attach() {
+  local brokers
+  kafka_init
+  brokers="$(kf output -raw bootstrap_brokers_tls 2>/dev/null || true)"
+  if [[ -z "$brokers" || "$brokers" == *"No outputs"* ]]; then
+    info "Creating the Kafka cluster (MSK takes 20-30 minutes)"
+    kf apply -auto-approve -input=false -var "aws_account_id=$(account_id)"
+    brokers="$(kf output -raw bootstrap_brokers_tls)"
+  fi
+  info "Attaching Kafka: brokers into the task definitions, then one task for each consumer service"
+  tf_init
+  set_tfvar kafka_bootstrap "\"$brokers\""
+  tf apply -auto-approve -input=false
+  for name in consumer rider-stream; do
+    aws_ ecs update-service --cluster "$CLUSTER" --service "$name" --desired-count 1 \
+      --query 'service.serviceName' --output text >/dev/null
+    echo "  $name -> 1"
+  done
+  ok "Kafka attached. Events that waited in the outbox are relayed now, in order."
 }
 
 cmd_stop() {
@@ -268,51 +484,24 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
 }
 
 cmd_deploy() {
-  local tag="${1:-}" zip build_bucket vendor_url build_id status stream entry
-  [[ -n "$tag" ]] || tag="git-$(git -C "$ROOT" rev-parse --short HEAD)"
-  if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then
-    warn "Uncommitted changes are not deployed: the build uses the last commit only."
-  fi
-  build_bucket="spaceborn-build-$(account_id)"
-
-  info "Packaging the last commit"
-  zip="$(mktemp -u).zip"
-  git -C "$ROOT" archive --format=zip -o "$zip" HEAD
-  aws_ s3 cp "$zip" "s3://$build_bucket/src.zip" --only-show-errors
-  rm -f "$zip"
-
-  # The vendor hub URL is inlined into the storefront at build time.
-  vendor_url="$(tf_output vendor_url)"
-  info "Building images on CodeBuild as $tag (vendor hub: $vendor_url)"
-  build_id="$(aws_ codebuild start-build --project-name "$BUILD_PROJECT" \
-    --environment-variables-override "name=IMAGE_TAG,value=$tag,type=PLAINTEXT" "name=NEXT_PUBLIC_VENDOR_HUB_URL,value=$vendor_url,type=PLAINTEXT" \
-    --query 'build.id' --output text)"
-  while :; do
-    sleep 20
-    status="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].buildStatus' --output text)"
-    echo "  $status"
-    [[ "$status" == "IN_PROGRESS" ]] || break
-  done
-  if [[ "$status" != "SUCCEEDED" ]]; then
-    stream="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].logs.streamName' --output text)"
-    die "Build $status. Logs: aws logs tail /aws/codebuild/$BUILD_PROJECT --log-stream-names $stream --region $REGION"
-  fi
+  local tag="${1:-}"
+  [[ -n "$tag" ]] || tag="$(head_tag)"
+  info "Images for $tag"
+  prepare_images "$tag"
+  [[ -z "$BUILD_ID" ]] || wait_build "$BUILD_ID"
 
   info "Pointing the task definitions at $tag"
   tf_init
   adopt_cloudfront
-  tf apply -auto-approve -input=false -var "image_tag=$tag"
+  set_tfvar image_tag "\"$tag\""
+  tf apply -auto-approve -input=false
 
   one_off_task "Running migrations" "" node dist/db/migrate.js
 
   info "Rolling the services"
-  for entry in $SERVICES; do
-    aws_ ecs update-service --cluster "$CLUSTER" --service "${entry%%:*}" --force-new-deployment \
-      --query 'service.serviceName' --output text >/dev/null
-    echo "  ${entry%%:*}"
-  done
+  roll_services
   echo
-  ok "Deployed $tag. Storefront: http://$(tf_output public_url)"
+  ok "Deployed $tag. Storefront: $(tf_output storefront_url)"
 }
 
 cmd_migrate() { one_off_task "Running migrations" "" node dist/db/migrate.js; }
@@ -362,6 +551,7 @@ cmd_status() {
   for entry in $SERVICES; do names+=("${entry%%:*}"); done
   aws_ ecs describe-services --cluster "$CLUSTER" --services "${names[@]}" \
     --query 'services[].{name:serviceName,desired:desiredCount,running:runningCount}' --output table
+  echo "kafka     : $(aws_ kafka list-clusters-v2 --cluster-name-filter "$CLUSTER-kafka" --query 'ClusterInfoList[0].State' --output text 2>/dev/null || echo none)"
   echo "database  : $(aws_ rds describe-db-instances --db-instance-identifier "$DB_INSTANCE" --query 'DBInstances[0].DBInstanceStatus' --output text)"
   echo "storefront: http://$(tf_output public_url)"
   echo "vendor    : $(tf_output vendor_url)"
@@ -374,9 +564,23 @@ cmd_destroy() {
   local answer
   read -r -p "Type the word destroy to continue: " answer
   [[ "$answer" == "destroy" ]] || { echo "Cancelled."; return; }
+  local kafka_pid kafka_log="$KAFKA_DIR/destroy.log"
   tf_init
+  kafka_init
   release_cloudfront
-  tf destroy -auto-approve -input=false
+  info "Deleting Kafka in the background (log: terraform/kafka/destroy.log)"
+  kf destroy -auto-approve -input=false -no-color -var "aws_account_id=$(account_id)" >"$kafka_log" 2>&1 &
+  kafka_pid=$!
+  if ! tf destroy -auto-approve -input=false; then
+    # Usually the Kafka subnets, still in use until MSK finishes deleting.
+    warn "The main stack is not fully gone yet. Waiting for Kafka to finish deleting, then retrying."
+    wait "$kafka_pid" || die "Kafka destroy failed: terraform/kafka/destroy.log"
+    tf destroy -auto-approve -input=false
+  else
+    wait "$kafka_pid" || die "Kafka destroy failed: terraform/kafka/destroy.log"
+  fi
+  unset_tfvar kafka_bootstrap
+  ok "Destroyed. The next 'ops/spaceborn.sh up' reuses the images in ECR."
 }
 
 cmd_tunnel() {
@@ -444,7 +648,8 @@ print(json.dumps({
 
 case "${1:-}" in
   bootstrap) cmd_bootstrap ;;
-  up) cmd_up ;;
+  up) cmd_up "${2:-}" ;;
+  kafka-attach) cmd_kafka_attach ;;
   stop) cmd_stop ;;
   start) cmd_start ;;
   deploy) cmd_deploy "${2:-}" ;;

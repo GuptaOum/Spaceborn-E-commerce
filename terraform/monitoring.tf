@@ -137,7 +137,7 @@ locals {
     ],
     aws_cloudwatch_metric_alarm.db_proxy_borrow_latency[*].arn,
   )
-  kafka_name = aws_msk_cluster.kafka.cluster_name
+  kafka_name = "${local.name}-kafka"
   redis_id   = aws_elasticache_replication_group.redis.replication_group_id
   proxy_name = "${local.name}-db-proxy"
 }

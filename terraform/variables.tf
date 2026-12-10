@@ -212,20 +212,10 @@ variable "alert_email" {
   description = "Email address subscribed to operational alarms. Leave empty to create the topic without a subscriber."
 }
 
-variable "msk_kafka_version" {
+variable "kafka_bootstrap" {
   type        = string
-  description = "Amazon MSK Kafka version. MSK only offers 3.8+ on standard brokers; kafkajs works with 3.x (4.x drops the old protocol versions it uses)."
-  default     = "3.9.x"
-}
-
-variable "msk_instance_type" {
-  type    = string
-  default = "kafka.t3.small"
-}
-
-variable "msk_volume_gb" {
-  type    = number
-  default = 20
+  description = "MSK TLS broker addresses from terraform/kafka. Empty until the cluster is ready: the site runs without Kafka, events wait in the outbox, consumers stay at zero. Set by ops/spaceborn.sh kafka-attach."
+  default     = ""
 }
 
 variable "firebase_web_api_key" {

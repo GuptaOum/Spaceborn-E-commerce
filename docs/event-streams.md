@@ -8,6 +8,10 @@ The order itself never waits on Kafka. The API writes the order and an outbox ro
 transaction and answers the customer. Everything Kafka does happens after that: it spreads the news
 to the parts that react to it. If MSK is down, customers still order; events wait in the outbox.
 
+When the stack is brought up, Kafka is created in the background (it takes 20–30 minutes) and
+attached once ready: until then the site runs, events wait in the outbox and the consumer services
+stay at zero tasks; on attach the outbox drains in order. See "How `up` stays fast" in the README.
+
 ## Topics
 
 | Topic | Key | Partitions | Kept | Written by | What it carries |

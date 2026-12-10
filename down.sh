@@ -25,8 +25,24 @@ release_cloudfront
 echo "Lifting deletion protection..."
 terraform -chdir="$TF_DIR" apply -auto-approve -input=false -var allow_teardown=true   -target=aws_db_instance.main -target=aws_lb.public -target=aws_dynamodb_table.ai_memory
 
+# Kafka has its own state (terraform/kafka); delete it alongside the main stack.
+echo "Deleting Kafka in the background (log: terraform/kafka/destroy.log)..."
+terraform -chdir="$TF_DIR/kafka" init -input=false -reconfigure -backend-config="bucket=spaceborn-tfstate-$account_id" >/dev/null
+terraform -chdir="$TF_DIR/kafka" destroy -auto-approve -input=false -no-color -var "aws_account_id=$account_id" \
+  >"$TF_DIR/kafka/destroy.log" 2>&1 &
+kafka_pid=$!
+
 echo "Running terraform destroy for everything else..."
-terraform -chdir="$TF_DIR" destroy -auto-approve -input=false -var allow_teardown=true
+if ! terraform -chdir="$TF_DIR" destroy -auto-approve -input=false -var allow_teardown=true; then
+  # Usually the Kafka subnets, still in use until MSK finishes deleting.
+  echo "Waiting for Kafka to finish deleting, then retrying..."
+  wait "$kafka_pid"
+  terraform -chdir="$TF_DIR" destroy -auto-approve -input=false -var allow_teardown=true
+else
+  wait "$kafka_pid"
+fi
+# The old cluster's brokers are gone; the next `up` attaches the new ones.
+[[ -f "$TF_DIR/ops.auto.tfvars" ]] && sed -i '/^kafka_bootstrap = /d' "$TF_DIR/ops.auto.tfvars"
 
 echo "=================================================="
 echo "Torn down. Only the two idle CloudFront distributions remain (no monthly fee)."

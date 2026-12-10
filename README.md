@@ -169,8 +169,9 @@ GitHub Actions runs the same full suite on every push, against a pgvector Postgr
 | Command | What it does |
 |---|---|
 | `spaceborn.sh bootstrap` | Creates the Terraform state bucket once |
-| `spaceborn.sh up` | Builds images, applies Terraform, migrates and seeds |
-| `spaceborn.sh deploy [service]` | Builds and rolls out new images |
+| `spaceborn.sh up [--demo\|--full]` | Brings the stack back: site working in about 15–18 min, Kafka features by about 30 (details below) |
+| `spaceborn.sh kafka-attach` | Creates Kafka if missing, hands its brokers to the services and starts the consumers |
+| `spaceborn.sh deploy [tag]` | Rebuilds only the images whose code changed (re-tags the rest) and rolls them out |
 | `spaceborn.sh stop` / `start` | Scales services to zero and back to save money |
 | `spaceborn.sh migrate` / `seed` | Runs migrations or demo data as one-off tasks |
 | `spaceborn.sh demo-orders [email]` | Loads delivered order history for demo shoppers (and optionally your account) so recommendations have data |
@@ -179,6 +180,17 @@ GitHub Actions runs the same full suite on every push, against a pgvector Postgr
 | `spaceborn.sh tunnel` | Opens the admin panel through SSM |
 | `spaceborn.sh status` | Shows what is running |
 | `down.sh` | Lifts deletion protection, then destroys everything except the image repositories |
+
+**How `up` stays fast.** Three things run side by side instead of one after another:
+
+1. **Kafka in its own Terraform state** (`terraform/kafka`). MSK takes 20–30 minutes to create, so after a one-minute step that creates its subnets and security group, it is created in the background. The main stack no longer waits for it: until the brokers are attached, the services run without Kafka, events wait in the outbox, and the consumer services stay at zero tasks. When MSK is ready, `kafka-attach` writes the broker addresses into the task definitions and starts the consumers; the outbox then drains in order.
+2. **Images reused, not rebuilt.** Each image is tagged with the commit it was built from. If an image's own files (its folder, plus the root lockfile and `packages/web-core` for Node apps) have not changed since an earlier build, that image is re-tagged in ECR in seconds; only the changed ones go to CodeBuild, and that build runs while Terraform creates the database. `FULL_REBUILD=1` forces all six.
+3. **Demo profile** (`up --demo`): single-AZ Postgres and Redis and one NAT gateway, for practice runs. Every feature still runs; only the standby copies are missing. `up --full` goes back to Multi-AZ for the real demo. The choice is remembered in `terraform/ops.auto.tfvars` (gitignored) along with the deployed image tag and Kafka brokers, so a plain `terraform apply` never undoes them.
+
+| Milestone (estimates) | Before | Now |
+|---|---|---|
+| Site working (shop, Seller Hub, orders) | 45–60 min | about 15–18 min (a bit less with `--demo`) |
+| Kafka features live (alerts, rider stream, trending) | 45–60 min | about 28–32 min |
 
 Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unless `allow_teardown` is set; ECR scans every image on push; secrets live in Secrets Manager.
 

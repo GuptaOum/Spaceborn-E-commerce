@@ -1,11 +1,11 @@
 # Pre-demo checklist
 
-Run this once before an interview or a college review, then tear the stack down again. Budget about two
-hours: most of it is `up` waiting for MSK and RDS. Every command is `ops/spaceborn.sh <command>`.
+Run this once before an interview or a college review, then tear the stack down again. Budget about an hour
+and a half: the site is usable about 15-18 minutes into `up`, and Kafka joins at about 30. Every command is `ops/spaceborn.sh <command>`.
 
 ## Bring it up
 
-1. `up`: creates the stack, deploys the current `main`, loads the catalog and the demo order history.
+1. `up` (or `up --demo` for a cheaper practice run, `up --full` for Multi-AZ): creates the stack, deploys the current `main`, loads the catalog and the demo order history. Start the click-through once it prints the storefront URL; wait for "Everything is up" before the live-alert, rider and trending steps.
 2. `test`: runs every API test on CodeBuild, database integration tests included. All must pass.
 3. Open the storefront and sign in once with the account you will demo with (this creates its user row).
 4. `demo-orders you@example.com`: gives that account its own order history, so its shelves are personal.
