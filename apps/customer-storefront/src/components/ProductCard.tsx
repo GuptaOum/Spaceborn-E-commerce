@@ -50,22 +50,21 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     e.stopPropagation();
     if (quantity < product.stock) {
       triggerPop();
-      const next = quantity + 1;
-      setQuantity(next);
-      onAddToCart(product, next);
+      setQuantity(quantity + 1);
+      // addToCart adds to what is already in the cart, so the stepper sends the change, not the total.
+      onAddToCart(product, 1);
     }
   };
 
   const handleDecrement = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (quantity > 1) {
-      const next = quantity - 1;
-      setQuantity(next);
-      onAddToCart(product, next);
+      setQuantity(quantity - 1);
+      onAddToCart(product, -1);
     } else {
       setIsAdded(false);
       setQuantity(0);
-      onAddToCart(product, 0);
+      onAddToCart(product, -quantity);
     }
   };
 

@@ -199,7 +199,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <div class="grid">
 <div><h3>What it learns from</h3><p>Past paid orders (items, categories, unit prices), which products are bought together across all customers, and the cart the shopper has right now, sent by the page.</p></div>
 <div><h3>How it scores (Bayes)</h3><p>A naive-Bayes posterior with four terms: category taste (Dirichlet), usual price range (log-normal), &ldquo;bought together&rdquo; lift (Beta-smoothed), and popularity. Each starts at the population average, so a new customer gets sensible picks, and moves toward their own history as orders arrive.</p></div>
-<div><h3>What the shopper sees</h3><p>&ldquo;Recommended for you&rdquo; with a reason on each card (bought together, your category, your price range, popular), at most three per category, and &ldquo;Buy again&rdquo; for things they reorder. Only products a store near them has in stock.</p></div>
+<div><h3>What the shopper sees</h3><p>Quick-commerce shelves that scroll sideways: &ldquo;Buy again&rdquo; and &ldquo;Recommended for you&rdquo; under the home banner, and &ldquo;You might have missed&rdquo; in the cart, refreshed as items are added. Each card shows a reason chip (bought together, for you, your budget, popular nearby), the delivery time and a one-tap Add that turns into a stepper. At most three per category, and only products a store near them has in stock.</p></div>
 <div><h3>Privacy kept</h3><p>The tables hold ids and counts only, never addresses or payment details. Replaying the domain-events topic rebuilds them from scratch.</p></div>
 </div>
 </section>
