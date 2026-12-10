@@ -61,8 +61,23 @@ export const adminAuditLog = pgTable('admin_audit_log', {
 export const categories = pgTable('categories', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  keywords: text('keywords').array().notNull().default([]),
+  icon: text('icon').notNull().default('box'),
   sortOrder: integer('sort_order').notNull().default(0),
   isVisible: boolean('is_visible').notNull().default(true),
+  textEmbedding: text('text_embedding'),
+  embeddingModel: text('embedding_model'),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const storefrontVersions = pgTable('storefront_versions', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  settings: jsonb('settings').notNull(),
+  note: text('note'),
+  publishedBy: text('published_by').notNull(),
+  restoredFrom: bigint('restored_from', { mode: 'number' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
 
 export const products = pgTable('products', {
