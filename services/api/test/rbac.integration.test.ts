@@ -49,7 +49,10 @@ beforeAll(async () => {
   bengaluruStore = stores.rows.find((s) => s.owner_id === 'seed-vendor-bengaluru')!.id;
   puneStore = stores.rows.find((s) => s.owner_id === 'seed-vendor-pune')!.id;
   const product = await db.pool.query<{ product_id: string }>(
-    'select product_id from inventory where store_id = $1 order by product_id limit 1',
+    // The search test types this product's name, and search accepts at most 80 characters; product ids
+    // are random, so without the length filter a long name was picked in about 1 run in 25.
+    `select i.product_id from inventory i join products p on p.id = i.product_id
+      where i.store_id = $1 and char_length(p.name) <= 80 order by i.product_id limit 1`,
     [bengaluruStore],
   );
   productId = product.rows[0]!.product_id;
