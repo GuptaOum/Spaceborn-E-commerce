@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '@spaceborn/web-core/api';
-import { useAction } from '@spaceborn/web-core/feedback';
+import { useAction, useFeedback } from '@spaceborn/web-core/feedback';
 import { formatInr } from '@spaceborn/web-core/format';
 import type { Store } from '@spaceborn/web-core/types';
 import { useDraft } from '@spaceborn/web-core/use-draft';
 import { useLoad } from '@spaceborn/web-core/use-load';
 import { DemandPanel } from './DemandPanel';
+import { LivePill, useLiveAlerts } from './LiveAlerts';
 import { FabJobsPanel } from './FabJobsPanel';
 import { InventoryPanel } from './InventoryPanel';
 import { OrdersPanel } from './OrdersPanel';
@@ -61,6 +62,20 @@ export function Dashboard({ initialStore }: { initialStore: Store }) {
   const [store, setStore] = useState(initialStore);
   const [tab, setTab] = useDraft<Tab>('vendor:tab', 'orders');
   const summary = useLoad(() => api<{ summary: Summary }>('/vendor/summary').then((r) => r.summary), []);
+  const { toast } = useFeedback();
+  // Bumped by a live alert so the orders list reloads at once instead of at its next poll.
+  const [ordersSignal, setOrdersSignal] = useState(0);
+  const live = useLiveAlerts((alert) => {
+    if (alert.type === 'new_order') {
+      const what = alert.firstItem ? ` · ${alert.firstItem}${alert.items > 1 ? ` +${alert.items - 1} more` : ''}` : '';
+      toast(`New order #${alert.orderNumber}${what} · ${formatInr(alert.total)}`, 'success');
+    } else {
+      toast(`Order #${alert.orderNumber} was cancelled by the customer`, 'info');
+    }
+    // The summary refresh raises "New orders" and plays the chime.
+    void summary.refresh();
+    setOrdersSignal((n) => n + 1);
+  });
 
   useEffect(() => {
     const timer = setInterval(() => void summary.refresh(), SUMMARY_REFRESH_MS);
@@ -113,6 +128,9 @@ export function Dashboard({ initialStore }: { initialStore: Store }) {
           <p className="text-sm text-slate-500">
             {store.city} · your rider delivers within {store.deliveryRadiusKm} km · ~{store.prepMinutes} min prep
           </p>
+          <div className="mt-2">
+            <LivePill state={live} />
+          </div>
         </div>
         <button
           onClick={() => void toggleOnline()}
@@ -149,7 +167,7 @@ export function Dashboard({ initialStore }: { initialStore: Store }) {
         ))}
       </nav>
 
-      {tab === 'orders' && <OrdersPanel onChange={summary.refresh} />}
+      {tab === 'orders' && <OrdersPanel onChange={summary.refresh} refreshSignal={ordersSignal} />}
       {tab === 'inventory' && <InventoryPanel store={store} onChange={summary.refresh} />}
       {tab === 'products' && <ProductsPanel />}
       {tab === 'fab-jobs' && <FabJobsPanel />}

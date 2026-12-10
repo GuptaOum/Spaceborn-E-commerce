@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { api } from '@spaceborn/web-core/api';
 import { useAuth } from '@spaceborn/web-core/auth';
 import type { CatalogOffer } from '@spaceborn/web-core/types';
-import { ChevronLeft, ChevronRight, Plus, Minus, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Flame, Plus, Minus, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import { toProduct, useStore } from '../context/StoreContext';
 import { ProductCard } from './ProductCard';
 import type { Product } from '../types';
@@ -139,6 +139,56 @@ function RailHeading({ icon, title, subtitle }: { icon: React.ReactNode; title: 
 }
 
 /** A sideways-scrolling row: swipe on phones, arrow buttons on wider screens. */
+/**
+ * "Trending near you" from GET /v1/catalog/trending: what shoppers in this area opened and bought in
+ * the last hour, counted by a Kafka consumer group. Shown to everyone, signed in or not; an empty or
+ * failed answer hides the shelf.
+ */
+export const TrendingRail: React.FC = () => {
+  const router = useRouter();
+  const { location, cart, addToCart, setSelectedProduct, setQuickViewProduct } = useStore();
+  const [items, setItems] = useState<CatalogOffer[] | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    api<{ trending: CatalogOffer[] }>(`/catalog/trending?lat=${location.latitude}&lng=${location.longitude}&limit=12`)
+      .then((res) => live && setItems(res.trending))
+      .catch(() => live && setItems(null));
+    return () => {
+      live = false;
+    };
+  }, [location.latitude, location.longitude]);
+
+  if (!items || items.length < 3) return null;
+  const open = (p: Product) => {
+    setSelectedProduct(p);
+    router.push(`/product/${p.id}`);
+  };
+  const quantityOf = (id: string) => cart.find((i) => i.product.id === id)?.quantity ?? 0;
+
+  return (
+    <section aria-label="Trending near you" className="pt-2 sm:pt-4">
+      <RailHeading icon={<Flame className="h-4 w-4" />} title="Trending near you" subtitle="What shoppers around you opened and bought in the last hour" />
+      <Shelf label="Trending near you">
+        {items.map((offer, i) => (
+          <div key={offer.id} className="flex w-[164px] shrink-0 snap-start flex-col gap-1.5 sm:w-[200px]">
+            <span className="pointer-events-none self-start rounded-md bg-orange-50 px-1.5 py-0.5 text-[10px] font-bold text-orange-700 ring-1 ring-orange-600/15">
+              #{i + 1} nearby
+            </span>
+            <ProductCard
+              product={toProduct(offer)}
+              onSelect={open}
+              onAddToCart={addToCart}
+              onQuickView={setQuickViewProduct}
+              cartQuantity={quantityOf(offer.id)}
+            />
+          </div>
+        ))}
+      </Shelf>
+    </section>
+  );
+};
+
 function Shelf({ label, children }: { label: string; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: false });

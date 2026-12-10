@@ -54,7 +54,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <header class="band">
 <h1>How Spaceborn works, end to end</h1>
 <p class="lede">Every service, data store and queue in one picture, then one order followed through all of them. Everything runs in AWS Mumbai (<code>ap-south-1</code>); only the load balancer faces the internet.</p>
-<nav class="scroll" aria-label="Sections"><a href="#map">System map</a><a href="#order">Follow one order</a><a href="#services">Every service</a><a href="#data">Where data lives</a><a href="#next">Recommendations</a><a href="#security">Security layers</a><a href="#run">Running it</a></nav>
+<nav class="scroll" aria-label="Sections"><a href="#map">System map</a><a href="#order">Follow one order</a><a href="#services">Every service</a><a href="#data">Where data lives</a><a href="#streams">Event streams</a><a href="#next">Recommendations</a><a href="#security">Security layers</a><a href="#run">Running it</a></nav>
 </header>
 
 <section class="band" id="map" style="padding-top:0">
@@ -172,13 +172,14 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <tr><td>Seller Hub</td><td>Next.js 16</td><td>Orders, stock, listings, product proposals, rider location, nearby demand (1 task, scales to 2)</td><td>Public, sellers sign in</td></tr>
 <tr><td>Admin panel</td><td>Next.js 16</td><td>Approve stores and products, regions, refunds, insights</td><td>Private: internal ALB, SSM only</td></tr>
 <tr><td>API</td><td>Express, TypeScript, Drizzle</td><td>Every read and write, auth, payments, tracking stream, Bayesian recommendations (2 tasks, scales to 6)</td><td>Behind the ALB at <code>/v1/*</code></td></tr>
-<tr><td>Outbox worker</td><td>Node, same code as the API</td><td>Emails, refunds, Celery hand-off, Kafka relay, expiry sweeps</td><td>Nobody: no inbound port</td></tr>
-<tr><td>Kafka consumer</td><td>Node, kafkajs</td><td>Builds insight tables and recommender counts from events, dead-letter on repeated failure</td><td>Nobody: no inbound port</td></tr>
+<tr><td>Outbox worker (2 tasks)</td><td>Node, same code as the API</td><td>Emails, refunds, Celery hand-off, expiry sweeps; the Kafka relay and sweeps run on one worker at a time (Postgres advisory lock)</td><td>Nobody: no inbound port</td></tr>
+<tr><td>Kafka consumer</td><td>Node, kafkajs</td><td>Four consumer groups: analytics, recommender, seller alerts, trending. Each has its own offsets, inbox dedupe and dead letters</td><td>Nobody: no inbound port</td></tr>
+<tr><td>Rider stream</td><td>Node, kafkajs</td><td>The rider-tracking group: newest position per order, saved and pushed to the customer's map</td><td>Nobody: no inbound port</td></tr>
 <tr><td>Copilot</td><td>Python, LangGraph, Bedrock</td><td>Answers product questions, finds parts</td><td>Only the API, with a shared token</td></tr>
 <tr><td>CAD worker</td><td>Python, Celery</td><td>Measures CAD and STL uploads, suggests a print price</td><td>Nobody: takes tasks from Redis</td></tr>
 </tbody>
 </table>
-<p><strong>Containers.</strong> 8 ECS Fargate services, one container per task: 10 tasks at rest, up to 21 under load. The API and storefront scale from 2 to 6, the copilot from 1 to 4 and Seller Hub from 1 to 2; the rest stay at one. ECS adds a task when average CPU passes 70%, or for the API and storefront when requests per task pass their target.</p>
+<p><strong>Containers.</strong> 9 ECS Fargate services, one container per task: 12 tasks at rest, up to 24 under load. The API and storefront scale from 2 to 6, the copilot from 1 to 4 and Seller Hub from 1 to 2; the worker runs two; the rest stay at one. ECS adds a task when average CPU passes 70%, or for the API and storefront when requests per task pass their target.</p>
 <p><strong>Why the API is Express, not Next.js routes.</strong> Four apps call the same API, so it does not live inside one of them. The same code runs nonstop as the worker and the Kafka consumer, which Next.js request handlers cannot do, and it scales apart from the pages. Next.js routes could serve the plain endpoints, but the worker and consumer would still need a separate Node service.</p>
 </section>
 
@@ -195,6 +196,22 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 </div>
 </section>
 
+<section class="band" id="streams">
+<h2>Event streams</h2>
+<p>The order never waits on Kafka: Postgres commits it with an outbox row, and the worker relays the event afterwards. Kafka then spreads it to five consumer groups, one per job, each with its own offsets, inbox dedupe and dead letters, so one falling behind never delays another.</p>
+<table class="stack">
+<thead><tr><th>Group</th><th>Reads</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td>analytics</td><td>domain-events, ai-events</td><td>Order funnel, copilot usage and unmet demand for admin insights</td></tr>
+<tr><td>recommender</td><td>domain-events</td><td>Counts behind the Bayesian recommender</td></tr>
+<tr><td>seller-alerts</td><td>domain-events (live only)</td><td>&ldquo;New order!&rdquo; in Seller Hub the moment it is paid, over Redis to a live stream</td></tr>
+<tr><td>trending</td><td>shopper-activity, domain-events</td><td>Five-minute counts of views and purchases per ~11 km area for &ldquo;Trending near you&rdquo;</td></tr>
+<tr><td>rider-tracking</td><td>rider-locations (6 partitions, keyed by order)</td><td>Newest position per delivery, saved in one update per batch and pushed to the customer&rsquo;s map; runs in its own service</td></tr>
+</tbody>
+</table>
+<p>Delivery is at least once and applied once: offsets are committed only after the database work commits, and the event id goes into an inbox table in the same transaction. A message that keeps failing is parked on a dead-letter topic with an alarm. Full design: <code>docs/event-streams.md</code>.</p>
+</section>
+
 <section class="band" id="next">
 <h2>Recommendations from the event stream</h2>
 <p>The Kafka consumer that builds admin insights also feeds a recommender. Each <code>order.placed</code> event updates a few count tables in Postgres; the API scores nearby, in-stock products against them when the shopper opens the page (<code>GET /v1/me/recommendations</code>). There is no model to train and no extra service to run.</p>
@@ -209,7 +226,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <section class="band" id="security">
 <h2>Security layers</h2>
 <div class="grid">
-<div><h3>Seeing it run</h3><p>Every request gets an id that rides on its log lines, its outbox events and their Kafka headers, so one search follows an order through the API, the worker and the consumer. Alarms cover API errors and p95 latency, unhealthy tasks, the database, given-up outbox events and dead letters; one CloudWatch dashboard walks the architecture tier by tier (load balancer, the 8 Fargate services, Postgres, RDS Proxy and Redis, Kafka brokers and consumer lag, NAT traffic) with every alarm's state on top and log tables keyed by requestId. A k6 load test run from CodeBuild proves the autoscaling with numbers.</p></div>
+<div><h3>Seeing it run</h3><p>Every request gets an id that rides on its log lines, its outbox events and their Kafka headers, so one search follows an order through the API, the worker and the consumer. Alarms cover API errors and p95 latency, unhealthy tasks, the database, given-up outbox events and dead letters; one CloudWatch dashboard walks the architecture tier by tier (load balancer, the 9 Fargate services, Postgres, RDS Proxy and Redis, Kafka brokers and consumer lag, NAT traffic) with every alarm's state on top and log tables keyed by requestId. A k6 load test run from CodeBuild proves the autoscaling with numbers.</p></div>
 <div><h3>Zero-downtime design</h3><p>Two Availability Zones, at least two API and storefront tasks, rolling deploys that start new tasks before stopping old ones and roll back on their own if the new ones fail, ALB health checks, scaling on CPU and on requests per task, connection draining, and RDS Multi-AZ behind RDS Proxy.</p></div>
 <div><h3>Network</h3><p>Only the public ALB has internet access, on 80 (redirects to HTTPS) and 443 with TLS 1.3. Seller Hub is HTTPS too, at <code>vendor.</code> the domain. Apps, workers and data sit in private subnets with no public IPs. No SSH anywhere; admins use SSM.</p></div>
 <div><h3>Every route guarded</h3><p>A test lists every API route and fails the build if one has no auth guard. <code>/v1/admin*</code> is refused at the ALB as well.</p></div>

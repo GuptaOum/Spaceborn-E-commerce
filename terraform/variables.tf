@@ -172,6 +172,12 @@ variable "storefront_requests_per_task" {
   default     = 600
 }
 
+variable "worker_desired_count" {
+  description = "Outbox workers. They share the outbox safely; the relay and sweeps run on one at a time."
+  type        = number
+  default     = 2
+}
+
 variable "cpu_scale_target" {
   description = "Average CPU percent each autoscaled service (API, storefront, copilot, Seller Hub) is kept at; above it ECS adds a task."
   type        = number

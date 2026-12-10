@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import type pg from 'pg';
 import { cachePublish, cacheSubscribe } from '../cache.js';
 import { pool, type Db } from '../db/pool.js';
 import { conflict, notFound } from '../errors.js';
 import { haversineKm } from '../lib/geo.js';
 import { logger } from '../logger.js';
+import { kafkaEnabled, publish, TOPICS, type StreamMessage } from '../streams/kafka.js';
 import { TERMINAL_STATUSES, type OrderStatus } from './status.js';
 
 // Live delivery tracking. The store delivers its own orders, so "the rider" is whoever the shop
@@ -123,12 +126,104 @@ export async function trackingSnapshot(orderId: string, customerId: string, db: 
   return toSnapshot(row);
 }
 
+export interface RiderPing {
+  orderId: string;
+  storeId: string;
+  lat: number;
+  lng: number;
+  at: string;
+  remainingKm: number;
+  etaMinutes: number;
+}
+
+/** A rider ping for the rider-locations topic, keyed by order so one delivery's pings stay in order. */
+export function riderPingMessage(ping: RiderPing): StreamMessage {
+  return { key: ping.orderId, value: { eventId: randomUUID(), type: 'rider.position', ...ping } };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const coord = (v: unknown, max: number) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= max;
+
+/** A rider-locations value as a ping, or null if anything in it is malformed. */
+export function parseRiderPing(value: Record<string, unknown>): RiderPing | null {
+  const { orderId, storeId, lat, lng, at, remainingKm, etaMinutes } = value;
+  if (typeof orderId !== 'string' || !UUID.test(orderId) || typeof storeId !== 'string' || !UUID.test(storeId)) return null;
+  if (!coord(lat, 90) || !coord(lng, 180) || typeof at !== 'string' || Number.isNaN(Date.parse(at))) return null;
+  return {
+    orderId,
+    storeId,
+    lat: lat as number,
+    lng: lng as number,
+    at,
+    remainingKm: typeof remainingKm === 'number' && Number.isFinite(remainingKm) ? remainingKm : 0,
+    etaMinutes: typeof etaMinutes === 'number' && Number.isFinite(etaMinutes) ? etaMinutes : MIN_ETA_MINUTES,
+  };
+}
+
+/** Only the newest ping per order matters; older ones in the same batch are already out of date. */
+export function latestPerOrder(pings: RiderPing[]): RiderPing[] {
+  const latest = new Map<string, RiderPing>();
+  for (const p of pings) {
+    const prev = latest.get(p.orderId);
+    if (!prev || Date.parse(p.at) >= Date.parse(prev.at)) latest.set(p.orderId, p);
+  }
+  return [...latest.values()];
+}
+
+/**
+ * Saves the newest position of each delivery and tells the customers watching. A ping for an order
+ * that is no longer out for delivery, or older than the stored one, changes nothing.
+ */
+export async function applyRiderPings(c: pg.PoolClient, pings: RiderPing[]) {
+  const latest = latestPerOrder(pings);
+  if (latest.length === 0) return 0;
+  const { rows } = await c.query<{ id: string }>(
+    `update orders o set rider_lat = u.lat, rider_lng = u.lng, rider_at = u.at
+       from unnest($1::uuid[], $2::uuid[], $3::float8[], $4::float8[], $5::timestamptz[]) as u(id, store_id, lat, lng, at)
+      where o.id = u.id and o.store_id = u.store_id and o.status = 'out_for_delivery'
+        and (o.rider_at is null or o.rider_at < u.at)
+      returning o.id`,
+    [latest.map((p) => p.orderId), latest.map((p) => p.storeId), latest.map((p) => p.lat), latest.map((p) => p.lng), latest.map((p) => p.at)],
+  );
+  const moved = new Set(rows.map((r) => r.id));
+  for (const p of latest) {
+    if (!moved.has(p.orderId)) continue;
+    await publishTracking(p.orderId, { type: 'position', lat: p.lat, lng: p.lng, at: p.at, remainingKm: p.remainingKm, etaMinutes: p.etaMinutes });
+  }
+  return moved.size;
+}
+
 /**
  * The shop's rider reports where they are. Accepted only while the parcel is on the road, and only
  * from the store that owns the order; anything else is a 409 or 404 so a stale app cannot move a
  * marker on a finished order.
+ *
+ * With Kafka the ping is checked here, then written to the rider-locations topic and acknowledged
+ * at once; the rider-tracking consumer group saves the newest position per order and pushes it to
+ * the customer's map. Kafka absorbs bursts of pings instead of each one being a database write on
+ * the request path. If Kafka cannot take it, the ping falls back to the direct path below.
  */
 export async function recordRiderPosition(orderId: string, storeId: string, lat: number, lng: number) {
+  if (kafkaEnabled()) {
+    const { rows } = await pool.query<TrackRow>(`${TRACK_SELECT} and o.store_id = $2`, [orderId, storeId]);
+    const row = rows[0];
+    if (!row) throw notFound('Order not found');
+    if (row.status !== 'out_for_delivery') {
+      throw conflict(`Location is only shared while the order is out for delivery (it is ${row.status})`);
+    }
+    const remainingKm = row.dest_lat != null && row.dest_lng != null ? round(haversineKm(lat, lng, row.dest_lat, row.dest_lng), 2) : 0;
+    const ping: RiderPing = { orderId, storeId, lat, lng, at: new Date().toISOString(), remainingKm, etaMinutes: etaMinutesFor(remainingKm) };
+    try {
+      await publish(TOPICS.riderLocations, [riderPingMessage(ping)]);
+      return { remainingKm: ping.remainingKm, etaMinutes: ping.etaMinutes, at: ping.at };
+    } catch (err) {
+      logger.warn({ err, orderId }, 'rider ping not streamed, saving it directly');
+    }
+  }
+  return recordRiderPositionDirect(orderId, storeId, lat, lng);
+}
+
+async function recordRiderPositionDirect(orderId: string, storeId: string, lat: number, lng: number) {
   const { rows } = await pool.query<TrackRow>(
     `update orders
         set rider_lat = $3, rider_lng = $4, rider_at = now()

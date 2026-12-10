@@ -39,7 +39,7 @@ CLUSTER="spaceborn-prod"
 DB_INSTANCE="spaceborn-prod-db"
 BUILD_PROJECT="spaceborn-build"
 # name:desired-count when running. Every service is listed so `stop` really stops all compute.
-SERVICES="api:2 worker:1 consumer:1 copilot:1 cad-worker:1 storefront:2 vendor-hub:1 admin-panel:1"
+SERVICES="api:2 worker:2 consumer:1 rider-stream:1 copilot:1 cad-worker:1 storefront:2 vendor-hub:1 admin-panel:1"
 
 # The Session Manager plugin installs outside PATH on Windows.
 SSM_BIN="/c/Program Files/Amazon/SessionManagerPlugin/bin"

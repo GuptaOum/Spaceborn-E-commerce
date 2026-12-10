@@ -1,6 +1,6 @@
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import { bumpCatalog } from '../cache.js';
+import { bumpCatalog, cacheSubscribe } from '../cache.js';
 import { z } from 'zod';
 import { currentUser, requireAuth } from '../auth.js';
 import { config } from '../config.js';
@@ -15,6 +15,7 @@ import {
 } from '../catalog/submissions.js';
 import { pool } from '../db/pool.js';
 import * as vendor from '../vendor/service.js';
+import { storeAlertChannel, type SellerAlert } from '../vendor/alerts.js';
 import { badRequest, conflict, forbidden, HttpError, notFound, parse, unprocessable } from '../errors.js';
 import { consume } from '../lib/rateLimit.js';
 import { listStoreOrders, requestHandoverOtp, transitionOrder } from '../orders/service.js';
@@ -386,6 +387,51 @@ vendorRouter.post('/orders/:id/location', requireApprovedStore, async (req, res)
     throw new HttpError(429, 'rate_limited', 'Location is being sent too often');
   }
   res.json(await recordRiderPosition(orderId, user.storeId!, body.lat, body.lng));
+});
+
+// Live alerts for this shop, as a server-sent stream: "new_order" the moment an order is paid and
+// "order_cancelled" when a placed order is called off. Fed by the seller-alerts Kafka consumer group
+// through a Redis channel per store, so it reaches the seller whichever API task they are on. With no
+// Redis the stream says so and closes, and Seller Hub keeps its 20-second refresh.
+const ALERT_PING_MS = 15_000;
+const ALERT_MAX_MS = 30 * 60_000;
+
+vendorRouter.get('/alerts', requireApprovedStore, async (req, res) => {
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+
+  let open = true;
+  const send = (event: string, data: unknown) => open && res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const unsubscribe = await cacheSubscribe(storeAlertChannel(storeId(req)), (raw) => {
+    try {
+      const alert = JSON.parse(raw) as SellerAlert;
+      send(alert.type, alert);
+    } catch {
+      // A malformed message is dropped; the next one still arrives.
+    }
+  });
+  if (!unsubscribe) {
+    send('unavailable', { reason: 'live alerts are off' });
+    res.end();
+    return;
+  }
+  send('ready', { at: new Date().toISOString() });
+
+  const ping = setInterval(() => open && res.write(': ping\n\n'), ALERT_PING_MS);
+  // Streams are recycled every half hour; Seller Hub reconnects on its own.
+  const cap = setTimeout(() => close(), ALERT_MAX_MS);
+  const close = () => {
+    if (!open) return;
+    open = false;
+    clearInterval(ping);
+    clearTimeout(cap);
+    void unsubscribe();
+    res.end();
+  };
+  req.on('close', close);
 });
 
 // What customers nearby asked the copilot for and could not get from any store close to them.

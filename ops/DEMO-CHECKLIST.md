@@ -38,6 +38,9 @@ Admin (`tunnel admin`, then http://localhost:8080):
 Ops:
 
 - [ ] `status` shows every service at its desired count and the database available.
+- [ ] Seller Hub open on one screen, the storefront on another: pay for an order and watch the "New order!" toast arrive in Seller Hub within a second or two (pill reads "Live order alerts").
+- [ ] Mark an order out for delivery and share the rider's location from Seller Hub: the customer's map moves (rider-locations topic, rider-tracking group).
+- [ ] Open a few products, then refresh the home page: "Trending near you" appears for that area.
 - [ ] Dashboard after the load test: requests, p95 latency and the API task count rising, then falling. Screenshot each of the five tiers (ALB, Fargate, data, Kafka, NAT) and the alarm strip for the report.
 - [ ] Pick one order's `requestId` from the API logs and find the same id in the worker and consumer logs.
 - [ ] Screenshots or a short screen recording of each part above, saved before teardown.

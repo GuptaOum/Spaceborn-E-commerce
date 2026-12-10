@@ -5,6 +5,7 @@ import { sendCeleryTask } from './streams/celery.js';
 import { closeKafka, kafkaEnabled } from './streams/kafka.js';
 import { relayOutbox } from './streams/relay.js';
 import { pool } from './db/pool.js';
+import { LOCKS, runExclusive } from './lib/exclusive.js';
 import { drainOutbox, type OutboxRow } from './outbox.js';
 import { logger } from './logger.js';
 import { expireQuotes, removeOrphanFiles } from './fabrication/service.js';
@@ -86,10 +87,13 @@ const EMBED_SWEEP_MS = 60_000;
 const RELAY_BACKOFF_MS = 30_000;
 let relayPausedUntil = 0;
 
+// ECS runs two workers. Both drain the outbox (claims are leased, so each event goes to one of
+// them), but only one relays to Kafka at a time: two relays publishing side by side could put an
+// order's later event on the topic before its earlier one.
 async function relay(): Promise<number> {
   if (!kafkaEnabled() || Date.now() < relayPausedUntil) return 0;
   try {
-    return await relayOutbox();
+    return (await runExclusive(LOCKS.relay, () => relayOutbox())) ?? 0;
   } catch (err) {
     relayPausedUntil = Date.now() + RELAY_BACKOFF_MS;
     logger.warn({ err }, 'outbox relay to kafka failed, retrying in 30s');
@@ -126,14 +130,21 @@ async function loop() {
     { payments: config.paymentsMode, mail: config.MAIL_PROVIDER, kafka: kafkaEnabled(), cad: config.CAD_ANALYSIS_ENABLED },
     'worker started',
   );
-  const sweeps = [every('orphanFiles', ORPHAN_SWEEP_MS, removeOrphanFiles), every('embedded', EMBED_SWEEP_MS, backfillProductEmbeddings)];
+  // One worker at a time runs each sweep; the other skips that round. Two copies would delete the same
+  // files twice or pay Bedrock to embed the same product twice.
+  const sweeps = [
+    every('orphanFiles', ORPHAN_SWEEP_MS, async () => (await runExclusive(LOCKS.orphanFiles, () => removeOrphanFiles())) ?? 0),
+    every('embedded', EMBED_SWEEP_MS, async () => (await runExclusive(LOCKS.embeddings, () => backfillProductEmbeddings())) ?? 0),
+  ];
   while (running) {
     try {
       const expired = await expireReservations();
       if (expired) logger.info({ expired }, 'released stock from unpaid orders');
       const expiredQuotes = await expireQuotes();
       if (expiredQuotes) logger.info({ expiredQuotes }, 'expired unaccepted fabrication quotes');
-      const unaccepted = await cancelUnaccepted();
+      // Reservations and quotes are claimed with skip locked, so both workers may run them; the
+      // auto-cancel walks a list first, so only one worker does it per round.
+      const unaccepted = (await runExclusive(LOCKS.cancelUnaccepted, () => cancelUnaccepted())) ?? 0;
       if (unaccepted) logger.info({ unaccepted }, 'cancelled paid orders no shop accepted in time');
       const processed = await drain();
       const streamed = await relay();

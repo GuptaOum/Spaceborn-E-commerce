@@ -15,6 +15,8 @@ import { listCategories, liveSettings } from '../storefront/service.js';
 import { LAT_WINDOW, resolveCart } from '../orders/fulfilment.js';
 import { etaMinutes, MAX_ITEMS_PER_LINE } from '../orders/pricing.js';
 import { latitude, longitude, pagination, uuid } from './schemas.js';
+import { productViewEvent, trendingNear } from '../catalog/trending.js';
+import { publishInBackground, TOPICS } from '../streams/kafka.js';
 
 export const catalogRouter = Router();
 
@@ -92,6 +94,21 @@ catalogRouter.get('/catalog/products', async (req, res) => {
   res.json(body);
 });
 
+// What shoppers in this area opened and bought in the last hour, in stock nearby, hottest first.
+// Counted by the trending Kafka consumer group; cached briefly per area because it moves slowly.
+catalogRouter.get('/catalog/trending', async (req, res) => {
+  const q = parse(z.object({ lat: latitude, lng: longitude, limit: z.coerce.number().int().min(1).max(24).default(12) }), req.query);
+  const cacheKey = `trending:${await catalogGeneration()}:${q.lat.toFixed(2)}:${q.lng.toFixed(2)}:${q.limit}`;
+  const hit = await cacheGet<Record<string, unknown>>(cacheKey);
+  if (hit) {
+    res.json(hit);
+    return;
+  }
+  const body = await trendingNear(pool, q.lat, q.lng, q.limit);
+  await cacheSet(cacheKey, body, 60);
+  res.json(body);
+});
+
 catalogRouter.get('/catalog/products/:productId/image', async (req, res) => {
   const productId = parse(uuid, req.params.productId);
   const [product] = await db
@@ -107,6 +124,9 @@ catalogRouter.get('/catalog/products/:productId', async (req, res) => {
   const q = parse(z.object({ lat: latitude, lng: longitude }), req.query);
   const product = await nearbyProduct(pool, q.lat, q.lng, productId);
   if (!product) throw notFound('This product is not available near you');
+  // One anonymous "viewed here" signal for Trending near you: the product and a ~11 km area, no
+  // user. Sent after the response path, and dropped rather than slowing the page if Kafka is down.
+  publishInBackground(TOPICS.activity, productViewEvent(productId, q.lat, q.lng));
   // Anonymous per-shop offers: price, stock and ETA only, so the page can explain a spill-over
   // price without ever naming the shop.
   const offers = await pool.query(

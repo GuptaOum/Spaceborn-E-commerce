@@ -8,6 +8,7 @@ const PUBLIC = new Set([
   'catalog GET /categories',
   'catalog GET /storefront',
   'catalog GET /catalog/products',
+  'catalog GET /catalog/trending', // anonymous counts per area, no personal data
   'catalog GET /catalog/products/:productId/image',
   'catalog GET /catalog/products/:productId',
   'catalog GET /catalog/products/:productId/reviews',

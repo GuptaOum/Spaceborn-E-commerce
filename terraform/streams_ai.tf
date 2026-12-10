@@ -370,6 +370,19 @@ resource "aws_cloudwatch_log_metric_filter" "dead_letter" {
   }
 }
 
+# The rider-stream service parks bad pings on the same topic; count them into the same metric.
+resource "aws_cloudwatch_log_metric_filter" "dead_letter_rider" {
+  name           = "${local.name}-dead-letter-rider"
+  log_group_name = aws_cloudwatch_log_group.service["rider-stream"].name
+  pattern        = "\"moved to dead-letter topic\""
+
+  metric_transformation {
+    name      = "DeadLetterMessages"
+    namespace = "Spaceborn"
+    value     = "1"
+  }
+}
+
 resource "aws_cloudwatch_metric_alarm" "dead_letter" {
   alarm_name          = "${local.name}-dead-letter-messages"
   alarm_description   = "The analytics consumer parked at least one event on the dead-letter topic."
@@ -399,6 +412,25 @@ resource "aws_cloudwatch_metric_alarm" "consumer_down" {
   dimensions = {
     ClusterName = aws_ecs_cluster.main.name
     ServiceName = aws_ecs_service.service["consumer"].name
+  }
+  alarm_actions = [aws_sns_topic.alerts.arn]
+}
+
+# Without the rider-stream service, customers' delivery maps stop moving.
+resource "aws_cloudwatch_metric_alarm" "rider_stream_down" {
+  alarm_name          = "${local.name}-rider-stream-not-running"
+  alarm_description   = "No rider-stream task is running, so live delivery positions are not saved or pushed."
+  namespace           = "ECS/ContainerInsights"
+  metric_name         = "RunningTaskCount"
+  statistic           = "Minimum"
+  period              = 60
+  evaluation_periods  = 5
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  dimensions = {
+    ClusterName = aws_ecs_cluster.main.name
+    ServiceName = aws_ecs_service.service["rider-stream"].name
   }
   alarm_actions = [aws_sns_topic.alerts.arn]
 }

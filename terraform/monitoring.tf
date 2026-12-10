@@ -133,6 +133,7 @@ locals {
       aws_cloudwatch_metric_alarm.outbox_gave_up.arn,
       aws_cloudwatch_metric_alarm.dead_letter.arn,
       aws_cloudwatch_metric_alarm.consumer_down.arn,
+      aws_cloudwatch_metric_alarm.rider_stream_down.arn,
     ],
     aws_cloudwatch_metric_alarm.db_proxy_borrow_latency[*].arn,
   )
@@ -327,8 +328,8 @@ resource "aws_cloudwatch_dashboard" "main" {
       {
         type = "log", x = 12, y = 41, width = 12, height = 7,
         properties = {
-          title = "Errors from the API, worker and consumer", region = var.aws_region, view = "table",
-          query = "SOURCE '${aws_cloudwatch_log_group.service["api"].name}' | SOURCE '${aws_cloudwatch_log_group.service["worker"].name}' | SOURCE '${aws_cloudwatch_log_group.service["consumer"].name}' | filter level >= 50 | fields @timestamp, @log, requestId, msg | sort @timestamp desc | limit 50"
+          title = "Errors from the API, worker and consumers", region = var.aws_region, view = "table",
+          query = "SOURCE '${aws_cloudwatch_log_group.service["api"].name}' | SOURCE '${aws_cloudwatch_log_group.service["worker"].name}' | SOURCE '${aws_cloudwatch_log_group.service["consumer"].name}' | SOURCE '${aws_cloudwatch_log_group.service["rider-stream"].name}' | filter level >= 50 | fields @timestamp, @log, requestId, msg | sort @timestamp desc | limit 50"
         }
       },
     ]

@@ -9,7 +9,28 @@ export const TOPICS = {
   ai: `${config.KAFKA_TOPIC_PREFIX}.ai-events`,
   /** Messages a consumer could not process after its retries, parked here for inspection and replay. */
   deadLetter: `${config.KAFKA_TOPIC_PREFIX}.dead-letter`,
+  /** Live rider positions, keyed by order so one delivery's pings stay in order on one partition. */
+  riderLocations: `${config.KAFKA_TOPIC_PREFIX}.rider-locations`,
+  /** Anonymous shopper activity (product views), keyed by area, for "Trending near you". */
+  activity: `${config.KAFKA_TOPIC_PREFIX}.shopper-activity`,
 } as const;
+
+export type TopicName = keyof typeof TOPICS;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * Partitions and retention per topic. Rider pings are many and worthless after a minute, so they get
+ * more partitions (more consumers can share them) and a one-day history; order events keep a week so
+ * a new consumer group can rebuild its tables by replaying them.
+ */
+export const TOPIC_SPECS: Record<TopicName, { partitions: number; retentionMs: number }> = {
+  domain: { partitions: 3, retentionMs: 7 * 24 * HOUR_MS },
+  ai: { partitions: 3, retentionMs: 7 * 24 * HOUR_MS },
+  deadLetter: { partitions: 3, retentionMs: 14 * 24 * HOUR_MS },
+  riderLocations: { partitions: 6, retentionMs: 24 * HOUR_MS },
+  activity: { partitions: 3, retentionMs: 3 * 24 * HOUR_MS },
+};
 
 export interface StreamMessage {
   key: string;
@@ -65,13 +86,18 @@ async function getProducer(): Promise<Producer> {
 }
 
 /** Creates the topics if they are missing, so a consumer can subscribe before anything was produced. */
-export async function ensureTopics(client: Kafka, numPartitions = 3) {
+export async function ensureTopics(client: Kafka) {
   const admin = client.admin();
   await admin.connect();
   try {
     await admin.createTopics({
       waitForLeaders: true,
-      topics: Object.values(TOPICS).map((topic) => ({ topic, numPartitions, replicationFactor: config.KAFKA_REPLICATION_FACTOR })),
+      topics: (Object.keys(TOPICS) as TopicName[]).map((name) => ({
+        topic: TOPICS[name],
+        numPartitions: TOPIC_SPECS[name].partitions,
+        replicationFactor: config.KAFKA_REPLICATION_FACTOR,
+        configEntries: [{ name: 'retention.ms', value: String(TOPIC_SPECS[name].retentionMs) }],
+      })),
     });
   } finally {
     await admin.disconnect().catch(() => undefined);

@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { recordPurchase } from '../recommend/service.js';
+import { claimOnce } from './runner.js';
 
 export interface StreamRecord {
   topic: string;
@@ -62,8 +62,12 @@ async function applyDomainEvent(c: pg.PoolClient, v: Record<string, unknown>) {
      on conflict (day, status) do update set events = order_funnel_daily.events + 1`,
     [day(v.occurredAt), status.slice(0, 40)],
   );
-  // A placed order is a paid one: its items update the recommender's counts.
-  if (v.type === 'order.placed' && typeof data.orderId === 'string') await recordPurchase(c, data.orderId);
+}
+
+/** The analytics group's work for one message: copilot usage, unmet demand and the order funnel. */
+export async function applyAnalytics(c: pg.PoolClient, record: StreamRecord, topics: { ai: string; domain: string }) {
+  if (record.topic === topics.ai) await applyAiEvent(c, record.value);
+  else if (record.topic === topics.domain) await applyDomainEvent(c, record.value);
 }
 
 /**
@@ -71,18 +75,8 @@ async function applyDomainEvent(c: pg.PoolClient, v: Record<string, unknown>) {
  * commit together, so a redelivery after a crash is skipped instead of counted twice.
  */
 export async function applyRecord(c: pg.PoolClient, group: string, record: StreamRecord, topics: { ai: string; domain: string }) {
-  const eventId = record.value.eventId;
-  const id =
-    typeof eventId === 'string' || typeof eventId === 'number'
-      ? `${record.topic}:${String(eventId).slice(0, 100)}`
-      : `${record.topic}:${record.partition}:${record.offset}`;
-  const { rowCount } = await c.query(
-    'insert into stream_inbox (consumer_group, event_id) values ($1, $2) on conflict do nothing',
-    [group, id],
-  );
-  if (rowCount === 0) return false;
-  if (record.topic === topics.ai) await applyAiEvent(c, record.value);
-  else if (record.topic === topics.domain) await applyDomainEvent(c, record.value);
+  if (!(await claimOnce(c, group, record))) return false;
+  await applyAnalytics(c, record, topics);
   return true;
 }
 

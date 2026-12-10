@@ -127,7 +127,7 @@ const STATUS_TONE: Partial<Record<OrderStatus, string>> = {
   cancelled: 'bg-red-100 text-red-800',
 };
 
-export function OrdersPanel({ onChange }: { onChange: () => void }) {
+export function OrdersPanel({ onChange, refreshSignal = 0 }: { onChange: () => void; refreshSignal?: number }) {
   const { prompt, confirm } = useFeedback();
   const [filter, setFilter] = useDraft<keyof typeof FILTERS>('vendor:orders:filter', 'active');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -138,6 +138,12 @@ export function OrdersPanel({ onChange }: { onChange: () => void }) {
     50,
     (o) => o.id,
   );
+
+  // A live "new order" alert reloads the list straight away.
+  useEffect(() => {
+    if (refreshSignal > 0) void orders.refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSignal]);
 
   useEffect(() => {
     if (filter !== 'active') return;

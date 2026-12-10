@@ -18,7 +18,7 @@ resource "aws_ecs_cluster_capacity_providers" "main" {
 }
 
 resource "aws_cloudwatch_log_group" "service" {
-  for_each          = toset(["api", "worker", "migrate", "storefront", "vendor-hub", "admin-panel", "copilot", "cad-worker", "consumer"])
+  for_each          = toset(["api", "worker", "migrate", "storefront", "vendor-hub", "admin-panel", "copilot", "cad-worker", "consumer", "rider-stream"])
   name              = "/ecs/${local.name}/${each.key}"
   retention_in_days = var.log_retention_days
 }
@@ -197,19 +197,34 @@ locals {
       target_groups = [aws_lb_target_group.api_public.arn, aws_lb_target_group.api_internal.arn]
       discovery     = "api", min_healthy = 100, max_percent = 200
     }
+    # Two workers share the outbox (each event is leased to one of them); the Kafka relay and the
+    # sweeps take a Postgres advisory lock so only one worker runs each at a time.
     worker = {
       image     = local.image["api"], cpu = 256, memory = 512, port = null
       command   = ["node", "dist/worker.js"], environment = local.backend_environment, secrets = local.backend_secrets
       task_role = aws_iam_role.backend_task.arn, sg = aws_security_group.worker.id
-      desired   = 1, target_groups = []
+      desired   = var.worker_desired_count, target_groups = []
       discovery = null, min_healthy = 100, max_percent = 200
     }
+    # Kafka consumer groups, one per job (services/api/src/streams/groups). Table-building groups here;
+    # rider tracking in its own service below, so a burst of pings never waits behind them.
     consumer = {
-      image     = local.image["api"], cpu = 256, memory = 512, port = null
-      command   = ["node", "dist/consumer.js"], environment = local.backend_environment, secrets = local.backend_secrets
-      task_role = aws_iam_role.backend_task.arn, sg = aws_security_group.worker.id
-      desired   = 1, target_groups = []
-      discovery = null, min_healthy = 0, max_percent = 100
+      image       = local.image["api"], cpu = 256, memory = 512, port = null
+      command     = ["node", "dist/consumer.js"]
+      environment = concat(local.backend_environment, [{ name = "CONSUMER_GROUPS", value = "analytics,recommender,seller-alerts,trending" }])
+      secrets     = local.backend_secrets
+      task_role   = aws_iam_role.backend_task.arn, sg = aws_security_group.worker.id
+      desired     = 1, target_groups = []
+      discovery   = null, min_healthy = 0, max_percent = 100
+    }
+    rider-stream = {
+      image       = local.image["api"], cpu = 256, memory = 512, port = null
+      command     = ["node", "dist/consumer.js"]
+      environment = concat(local.backend_environment, [{ name = "CONSUMER_GROUPS", value = "rider-tracking" }])
+      secrets     = local.backend_secrets
+      task_role   = aws_iam_role.backend_task.arn, sg = aws_security_group.worker.id
+      desired     = 1, target_groups = []
+      discovery   = null, min_healthy = 0, max_percent = 100
     }
     copilot = {
       image     = local.image["copilot"], cpu = 512, memory = 1024, port = 8000

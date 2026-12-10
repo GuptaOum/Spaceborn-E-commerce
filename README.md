@@ -88,7 +88,7 @@ flowchart TD
 |---|---|---|
 | Front door | Public ALB | HTTPS only (TLS 1.3; port 80 redirects). Sends shoppers to the storefront, `vendor.<domain>` to Seller Hub and `/v1/*` to the API. `/v1/admin*` is refused at the ALB. Port 8080 opens only on a stack with no certificate. |
 | Edge cache | CloudFront (optional) | Written in Terraform and switched off with `enable_cloudfront = false` until AWS verifies the account. The domain points at the ALB meanwhile. |
-| Compute | ECS Fargate | 8 services in private subnets with no public IPs, one container per task: 10 tasks at rest, up to 21 under load (table below). |
+| Compute | ECS Fargate | 9 services in private subnets with no public IPs, one container per task: 12 tasks at rest, up to 24 under load (table below). |
 | Admin | Internal ALB + SSM bastion | The admin panel is not reachable from the internet; `ops/spaceborn.sh tunnel` opens it through AWS SSM. No SSH, no port 22. |
 | Database | RDS PostgreSQL 16 + pgvector | Orders, catalog, stock and product embeddings. Multi-AZ is a Terraform switch (`db_multi_az`). |
 | Connection pool | RDS Proxy | Shares a small set of warm database connections across every API and worker task, and rides out a Multi-AZ failover. Migrations connect directly. Switch: `enable_rds_proxy`. |
@@ -103,7 +103,8 @@ flowchart TD
 - **Drizzle ORM.** Plain reads and writes use Drizzle with types from `src/db/schema.ts`. Locking reads, pgvector and fuzzy search, bulk `unnest` writes and the geo queries stay as SQL on purpose. The SQL files in `services/api/migrations` remain the schema source of truth.
 - **Row-level security.** Orders and payments have Postgres policies (`migrations/018`). Each transaction names its caller with `set_config('app.role' / 'app.uid' / 'app.store_id')`, so a customer query sees only that customer's orders and a vendor query only its store's, even without a `where` clause. The worker, webhooks and admins run as the system.
 - **Auth on every route.** A test scans every API route and fails the build if one has no auth guard. Regional admins see only their own cities.
-- **Recommendations (Bayesian).** The Kafka consumer folds every paid order into count tables (`migrations/019`). `GET /v1/me/recommendations?lat&lng&cart=` ranks nearby in-stock products by a naive-Bayes score: category taste (Dirichlet), usual price range (log-normal), "bought together" with the cart or past orders (Beta-smoothed lift) and popularity. Each term starts at the population average and shifts toward the customer as they order. The storefront shows them as sideways-scrolling shelves: "Buy again" and "Recommended for you" on the home page and "You might have missed" in the cart, each card with a reason chip, delivery time and one-tap Add. Code: `services/api/src/recommend`, `apps/customer-storefront/src/components/RecommendedRail.tsx`.
+- **Event streams (Amazon MSK).** Five topics and five consumer groups, one per job, each with its own offsets, inbox dedupe and dead letters. Rider pings go through `rider-locations` (keyed by order, 6 partitions) to a `rider-tracking` group in its own service, which saves the newest position per order and pushes it to the customer's map. A `seller-alerts` group turns paid orders into "New order!" toasts in Seller Hub over a live stream. A `trending` group counts product views and purchases into five-minute buckets per area for the "Trending near you" shelf. Design and guarantees: [`docs/event-streams.md`](docs/event-streams.md).
+- **Recommendations (Bayesian).** The `recommender` consumer group folds every paid order into count tables (`migrations/019`). `GET /v1/me/recommendations?lat&lng&cart=` ranks nearby in-stock products by a naive-Bayes score: category taste (Dirichlet), usual price range (log-normal), "bought together" with the cart or past orders (Beta-smoothed lift) and popularity. Each term starts at the population average and shifts toward the customer as they order. The storefront shows them as sideways-scrolling shelves: "Buy again" and "Recommended for you" on the home page and "You might have missed" in the cart, each card with a reason chip, delivery time and one-tap Add. Code: `services/api/src/recommend`, `apps/customer-storefront/src/components/RecommendedRail.tsx`.
 - **Payments.** Razorpay webhooks are verified by signature; refunds are recorded in a ledger so a retry never pays twice.
 - **Encryption.** TLS from the browser to the ALB and from the apps to Postgres (through RDS Proxy) and Redis. RDS, Redis, S3 and Secrets Manager are encrypted at rest.
 
@@ -143,6 +144,7 @@ cp services/api/.env.example services/api/.env
 | Storefront | 3000 | `npm run dev:storefront` |
 | Seller Hub | 3001 | `npm run dev:vendor` |
 | Admin panel | 3002 | `npm run dev:admin` |
+| Kafka consumer groups (optional) | – | `docker compose up -d redis kafka`, set `KAFKA_BROKERS=localhost:9092` in `.env`, then `CONSUMER_GROUPS=analytics,recommender,seller-alerts,trending,rider-tracking npm run dev:consumer -w @spaceborn/api` |
 
 ## Tests
 
@@ -158,8 +160,8 @@ GitHub Actions runs the same full suite on every push, against a pgvector Postgr
 ## Observability and load
 
 - **One id per request.** The API takes `X-Request-Id` (or the ALB trace id), returns it, and stamps it on every log line, on the outbox events the request writes, and on the Kafka message headers. The worker and the consumer log under the same id, so one search in CloudWatch Logs shows an order's whole path.
-- **Alarms** (to the alerts SNS topic): API 5xx, API p95 latency over 1.5 s, an unhealthy API task, database CPU and storage, outbox events given up, Kafka dead letters, the consumer not running, RDS Proxy borrow latency.
-- **Dashboard** (`terraform output dashboard_url`): one CloudWatch page that walks the architecture the way a request travels, with every alarm's state at the top. (1) ALB: requests per app, response codes, API p50/p95/p99. (2) ECS Fargate: running tasks, CPU (with the 70% scale-out line) and memory for all 8 services. (3) Data: Postgres CPU, connections and latency, RDS Proxy connections from tasks vs to Postgres, Redis CPU, memory and hit rate. (4) Events: Kafka traffic per broker, consumer lag, outbox and dead-letter failures. (5) NAT traffic and port errors. Two Logs Insights tables list the slowest requests and the errors from the API, worker and consumer, each with its requestId.
+- **Alarms** (to the alerts SNS topic): API 5xx, API p95 latency over 1.5 s, an unhealthy API task, database CPU and storage, outbox events given up, Kafka dead letters, the consumer or rider-stream service not running, RDS Proxy borrow latency.
+- **Dashboard** (`terraform output dashboard_url`): one CloudWatch page that walks the architecture the way a request travels, with every alarm's state at the top. (1) ALB: requests per app, response codes, API p50/p95/p99. (2) ECS Fargate: running tasks, CPU (with the 70% scale-out line) and memory for all 9 services. (3) Data: Postgres CPU, connections and latency, RDS Proxy connections from tasks vs to Postgres, Redis CPU, memory and hit rate. (4) Events: Kafka traffic per broker, consumer lag, outbox and dead-letter failures. (5) NAT traffic and port errors. Two Logs Insights tables list the slowest requests and the errors from the API, worker and consumers, each with its requestId.
 - **Load test.** `spaceborn.sh loadtest [peak]` runs a k6 scenario (`ops/loadtest/shop.js`) from CodeBuild: up to 300 shoppers browsing near the demo stores for about 11 minutes. It fails unless errors stay under 1%, p95 under 800 ms and p99 under 2 s, and reports how many API tasks autoscaling added.
 
 ## Operating the AWS stack
@@ -188,9 +190,12 @@ Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unl
 | Storefront | 2 | 6 | CPU and ALB requests per task |
 | Copilot | 1 | 4 | CPU |
 | Seller Hub | 1 | 2 | CPU |
-| Worker, consumer, CAD worker, admin panel | 1 each | 1 each | fixed |
+| Worker | 2 | 2 | fixed: both drain the outbox; the Kafka relay and sweeps run on one at a time |
+| Consumer (analytics, recommender, seller alerts, trending) | 1 | 1 | fixed |
+| Rider stream (rider-tracking group) | 1 | 1 | fixed; can grow to 6, one per partition |
+| CAD worker, admin panel | 1 each | 1 each | fixed |
 
-ECS adds a task when average CPU passes 70% (`cpu_scale_target`) or, for the API and storefront, when requests per task pass their target. The consumer runs exactly one copy so Kafka events are read in order.
+ECS adds a task when average CPU passes 70% (`cpu_scale_target`) or, for the API and storefront, when requests per task pass their target. Kafka keeps order per partition, and each partition is read by one member of a group at a time, so adding consumer tasks never reorders one order's events.
 
 **Why the API is its own Express service, not Next.js routes.** Four apps (storefront, Seller Hub, admin panel, copilot) call the same API, so it does not live inside one of them. The same code also runs nonstop as the worker and the Kafka consumer, which Next.js request handlers cannot do. And it scales apart from the pages. Next.js routes could serve the plain request and response endpoints, but the worker and consumer would still need a separate Node service.
 

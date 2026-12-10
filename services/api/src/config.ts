@@ -70,6 +70,9 @@ const schema = z.object({
   KAFKA_SSL: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // Copies of each partition when a topic is created: 3 on MSK, 1 on a single local broker.
   KAFKA_REPLICATION_FACTOR: z.coerce.number().int().min(1).max(5).default(1),
+  // Which consumer groups this consumer process runs (src/streams/groups). The default is every group
+  // except rider tracking, which runs in its own service so a backlog of pings never delays the rest.
+  CONSUMER_GROUPS: z.string().regex(/^[a-z-]+(,[a-z-]+)*$/).default('analytics,recommender,seller-alerts,trending'),
   // Hands fabrication uploads to the Python CAD worker (Celery) over REDIS_URL.
   CAD_ANALYSIS_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   CELERY_CAD_QUEUE: z.string().regex(/^[\w.-]+$/).default('cad'),
