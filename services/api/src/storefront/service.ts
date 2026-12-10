@@ -30,8 +30,10 @@ const categoryFields = {
   icon: categories.icon,
   isVisible: categories.isVisible,
   sortOrder: categories.sortOrder,
-  productCount: sql<number>`(select count(*)::int from ${products}
-    where ${products.categoryId} = ${categories.id} and ${products.isActive})`,
+  // Written out in full: in a one-table select Drizzle drops the table name from column references,
+  // and an unqualified "id" inside this subquery would mean products.id.
+  productCount: sql<number>`(select count(*)::int from products p
+    where p.category_id = "categories"."id" and p.is_active)`,
 };
 
 export async function listCategories(db: Db = pool, opts: { visibleOnly?: boolean } = {}): Promise<Category[]> {
