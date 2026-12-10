@@ -10,15 +10,15 @@
 
 ---
 
-## 🏛️ System Architecture
+Spaceborn sells robotics and electronics parts from local shops and takes custom 3D printing and CNC jobs. A customer shares a location, sees only shops that can deliver there, and the shop's own rider brings the order. Sellers run their shop from Seller Hub; admins approve stores and products for their own cities.
 
-Spaceborn is designed as a cloud-native, multi-tier distributed system running in AWS region `ap-south-1` (Mumbai). It enforces a **Zero-Trust network perimeter**, where public ingress is strictly isolated from internal microservices, asynchronous workers, and persistent databases.
+It is a monorepo with three Next.js apps, an Express API with a background worker, two private Python services, and the whole AWS setup in Terraform.
 
-![Spaceborn Production Architecture](docs/architecture.svg)
+## Architecture
 
----
+Everything runs in AWS `ap-south-1` (Mumbai). Only the load balancer is public; the apps, workers and databases sit in private subnets.
 
-### 🗺️ Visual Architecture Canvas
+![Spaceborn production architecture](docs/architecture.svg)
 
 ```mermaid
 flowchart TD
@@ -37,7 +37,7 @@ flowchart TD
     end
 
     subgraph Tier2["2. Edge & Front Door (AWS ap-south-1)"]
-        CF["⚡ CloudFront CDN Edge PoPs<br/>• Mumbai • Chennai • Hyderabad<br/>• SSL/TLS Termination & WebP Caching"]:::edge
+        CF["⚡ CloudFront CDN (optional)<br/>• off until the AWS account is verified"]:::edge
         ALB["🔀 Public Load Balancer (ALB)<br/>• Port 80 ➔ Storefront<br/>• Port 8080 ➔ Vendor Hub<br/>• /v1/* ➔ Backend API"]:::ingress
     end
 
@@ -82,140 +82,97 @@ flowchart TD
     WORKER -->|Reconcile & Refund| PAY
 ```
 
----
-
-### 💡 The Architecture Explained in Plain English
-
-| Layer | Component | What It Does (In 1 Sentence) |
+| Layer | What it is | What it does |
 |---|---|---|
-| **Edge Cache** | AWS CloudFront | Caches product images and Next.js bundles in Mumbai, Chennai, and Hyderabad for **< 15ms page loads**. |
-| **Front Door** | Public ALB | Directs customers to the **Storefront**, sellers to the **Vendor Hub**, and data queries to the **API**. |
-| **Compute** | ECS Fargate Docker | Runs all 3 Next.js applications and the Express API in private subnets with **no public IPs**. |
-| **Admin Shield** | Internal ALB & Bastion | Keeps the Admin Dashboard **physically invisible** from the public internet (accessible only via AWS SSM). |
-| **Database** | RDS PostgreSQL 16 | Stores orders, users, and 55 product catalog entries with Multi-AZ failover and auto-rotated secrets. |
-| **Workers** | Asynchronous Outbox | Handles handover OTP mail via SES and auto-refunds via Razorpay without blocking checkout. |
-| **Delivery** | The store's own rider | The shop dispatches and delivers. The rider's phone, signed into Seller Hub, shares a live position. There is no courier fleet. |
-| **Copilot & CAD** | Private Fargate tasks | The copilot answers product questions. The CAD worker measures an uploaded file and suggests a price the maker still has to confirm. |
+| Front door | Public ALB | Sends shoppers to the storefront, sellers to Seller Hub and `/v1/*` to the API. `/v1/admin*` is refused at the ALB. |
+| Edge cache | CloudFront (optional) | Written in Terraform and switched off with `enable_cloudfront = false` until AWS verifies the account. The domain points at the ALB meanwhile. |
+| Compute | ECS Fargate | Runs the apps, the API and the worker in private subnets with no public IPs. |
+| Admin | Internal ALB + SSM bastion | The admin panel is not reachable from the internet; `ops/spaceborn.sh tunnel` opens it through AWS SSM. No SSH, no port 22. |
+| Database | RDS PostgreSQL 16 + pgvector | Orders, catalog, stock and product embeddings. Multi-AZ is a Terraform switch (`db_multi_az`). |
+| Cache | ElastiCache Redis | Catalog cache and rate limits. |
+| Worker | Outbox poller | Sends handover codes through SES and makes Razorpay refunds, outside the checkout request. |
+| AI | Copilot and CAD worker | The copilot answers product questions; the CAD worker measures an uploaded file and suggests a price the maker confirms. |
 
----
+## How the backend is built
 
-## 🔒 Key Architectural Pillars
+- **Location decides the store.** The server picks shops from the delivery point, stock, opening state and distance. The client never chooses a store.
+- **Transactional outbox.** A change and its events are written in one Postgres transaction; the worker delivers the events, so a slow email or refund never fails a checkout.
+- **Drizzle ORM.** Plain reads and writes use Drizzle with types from `src/db/schema.ts`. Locking reads, pgvector and fuzzy search, bulk `unnest` writes and the geo queries stay as SQL on purpose. The SQL files in `services/api/migrations` remain the schema source of truth.
+- **Row-level security.** Orders and payments have Postgres policies (`migrations/018`). Each transaction names its caller with `set_config('app.role' / 'app.uid' / 'app.store_id')`, so a customer query sees only that customer's orders and a vendor query only its store's, even without a `where` clause. The worker, webhooks and admins run as the system.
+- **Auth on every route.** A test scans every API route and fails the build if one has no auth guard. Regional admins see only their own cities.
+- **Payments.** Razorpay webhooks are verified by signature; refunds are recorded in a ledger so a retry never pays twice.
 
-### 1. Dual-ALB Network Segmentation
-- **Public Ingress ALB:** Handles public internet traffic across Availability Zones `ap-south-1a` and `ap-south-1b`. Routes customer traffic to the storefront (`:80`), vendor traffic to the vendor hub (`:8080`), and business API calls to `/v1/*`. Any external request hitting `/v1/admin*` is blocked at the ALB listener rule with a strict `403 Forbidden`.
-- **Internal Private ALB:** The **Admin Panel** is physically inaccessible from the internet. It resides in the private subnet behind an internal load balancer, accessible only via secure VPC peering, AWS VPN, or via port-forwarding through the SSM-managed bastion host.
-
-### 2. Zero-Trust Access & Bastion Architecture
-- **No Public SSH:** The EC2 Bastion (`t4g.nano`) has **no public IP address** and **no open port 22**.
-- **IAM Identity-Based Access:** Administrative access is granted exclusively through AWS Systems Manager (`aws ssm start-session`), generating ephemeral credentials audited in AWS CloudTrail.
-
-### 3. Server-Enforced Location-First Routing
-- Store selection is **never trusted to the client**.
-- Delivery coordinates dictate fulfillment ranking based on real-time inventory, store operating status, and physical proximity to guarantee < 15-minute fulfillment SLAs.
-
-### 4. Resilient Asynchronous Worker & Outbox Pattern
-- Transactional mutations write domain events to an ACID **Transactional Outbox Table** within the same PostgreSQL transaction.
-- A dedicated background ECS Fargate worker continuously polls and distributes events to:
-  - **Amazon SES:** Delivers 4-digit handover OTPs and vendor dispatch alerts.
-  - **Razorpay Reconciliation:** Reconciles order payments and handles idempotent auto-refunds on inventory race conditions.
-
-### 5. High-Performance Image Optimization
-- Next.js 16 Image Optimization API (`next/image`) dynamically fetches, resizes, and compresses source images to modern **AVIF / WebP** formats.
-- CloudFront edge caches static assets (`/_next/static/*`) and image requests, eliminating repetitive backend compute.
-- Custom vendor uploads (CAD / STL 3D models and CNC specifications) are streamed directly to private, encrypted S3 buckets via pre-signed URLs.
-
----
-
-## 📦 Monorepo Directory Structure
+## Repository layout
 
 ```
-Spaceborn-E-commerce/
-├── apps/
-│   ├── customer-storefront/  # Customer quick-commerce shopping web app (Next.js 16)
-│   ├── vendor-hub/           # Seller order management & stock management portal (Next.js 16)
-│   └── admin-panel/          # Platform telemetry, inventory governance & audit dashboard (Next.js 16)
-├── services/
-│   ├── api/                  # Core REST API, outbox worker, and order tracking (Express + Node.js)
-│   ├── copilot/              # Shopping assistant. The API is the only caller.
-│   └── cad-worker/           # Measures uploaded CAD files and suggests a print price.
-├── packages/
-│   └── web-core/             # Shared TypeScript types, API clients, and UI design primitives
-├── ops/
-│   └── spaceborn.sh         # Unified operational CLI (build, test, deploy, migrate)
-├── terraform/                # Production AWS Infrastructure-as-Code (ap-south-1)
-└── docs/
-    └── architecture.svg      # Official AWS Architecture Diagram
+apps/
+  customer-storefront/   Shopping site (Next.js 16)
+  vendor-hub/            Seller Hub: orders, stock, listings, live rider location
+  admin-panel/           Store and product approval, regions, refunds
+services/
+  api/                   Express API, outbox worker, migrations, integration tests
+  copilot/               Shopping assistant; only the API calls it
+  cad-worker/            Measures CAD/STL uploads and suggests a print price
+packages/
+  web-core/              Shared types, API client and UI pieces
+ops/spaceborn.sh         One CLI for the AWS stack
+terraform/               All AWS infrastructure
+docs/                    Architecture diagram and system reference
 ```
 
----
+## Running it locally
 
-## 🚀 Quickstart & Local Development
+Needs Node.js 20 or 22, npm 10 and PostgreSQL 16 with pgvector.
 
-### Prerequisites
-- **Node.js**: `v20.x` or `v22.x`
-- **npm**: `v10.x+`
-- **PostgreSQL**: `v16.x` (or Docker)
-
-### 1. Installation
-Clone the repository and install dependencies at the monorepo root:
 ```bash
-git clone https://github.com/Spaceborn-Beyond-Autonomous/Spaceborn-E-commerce.git
+git clone https://github.com/GuptaOum/Spaceborn-E-commerce.git
 cd Spaceborn-E-commerce
 npm install
-```
-
-### 2. Configure Environment
-Copy the example environment templates:
-```bash
 cp services/api/.env.example services/api/.env
 ```
 
-### 3. Running Services Locally
-Start services individually or in parallel using npm workspaces:
-
 | Service | Port | Command |
 |---|---|---|
-| **Core API Backend** | `4000` | `npm run dev:api` |
-| **Customer Storefront** | `3000` | `npm run dev:storefront` |
-| **Vendor Hub** | `3001` | `npm run dev:vendor` |
-| **Admin Panel** | `3002` | `npm run dev:admin` |
-| **Background Outbox Worker**| N/A | `npm run dev:worker` |
+| API | 4000 | `npm run dev:api` |
+| Outbox worker | – | `npm run dev:worker` |
+| Storefront | 3000 | `npm run dev:storefront` |
+| Seller Hub | 3001 | `npm run dev:vendor` |
+| Admin panel | 3002 | `npm run dev:admin` |
 
----
-
-## 🧪 Testing & Verification
-
-Run the comprehensive TypeScript compilation and test suites:
+## Tests
 
 ```bash
-# Typecheck all monorepo workspaces
-npm run typecheck
-
-# Run domain, fulfillment, and RBAC integration tests
-npm test
+npm run typecheck                      # every workspace
+AWS_PROFILE=<profile> bash ops/spaceborn.sh test
 ```
 
----
+`spaceborn.sh test` zips the tracked files, runs the API suite on AWS CodeBuild against a real PostgreSQL + pgvector container and prints the result, so no Docker is needed on your machine. The suite has 132 tests across 13 files: orders and fulfilment, payments and refunds, the outbox, role checks, row-level security, live tracking, listings, search and the storefront.
 
-## 📜 Infrastructure Governance
+## Operating the AWS stack
 
-The production environment is provisioned with high-availability safeguards:
-- **RDS Multi-AZ**: High-availability database replication with automatic failover.
-- **Accidental Deletion Shield**: `deletion_protection = true` and `skip_final_snapshot = false` enforced on all persistent databases.
-- **Immutable Container Tags**: ECR images are pinned and scanned on push using AWS Inspector.
+| Command | What it does |
+|---|---|
+| `spaceborn.sh bootstrap` | Creates the Terraform state bucket once |
+| `spaceborn.sh up` | Builds images, applies Terraform, migrates and seeds |
+| `spaceborn.sh deploy [service]` | Builds and rolls out new images |
+| `spaceborn.sh stop` / `start` | Scales services to zero and back to save money |
+| `spaceborn.sh migrate` / `seed` | Runs migrations or demo data as one-off tasks |
+| `spaceborn.sh tunnel` | Opens the admin panel through SSM |
+| `spaceborn.sh status` | Shows what is running |
+| `down.sh` | Lifts deletion protection, then destroys everything except the image repositories |
 
----
+Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unless `allow_teardown` is set; ECR scans every image on push; secrets live in Secrets Manager.
 
-## What this copy does
+## Current status
 
-The store delivers its own orders. After dispatch, the rider's phone shares its location and the customer follows it on the order page. The handover code is created at the door, expires, and locks out after repeated wrong guesses.
+- The code is complete and tested; the AWS stack is **down** to save cost. `spaceborn.sh up` brings it back with the latest code.
+- **CloudFront** is waiting on AWS account verification. Once AWS approves it, set `enable_cloudfront = true` and run `up`.
+- Demo on Render: [spacebornecomdemo-1.onrender.com](https://spacebornecomdemo-1.onrender.com)
 
-Vendors see unmet copilot searches inside their own delivery radius. A fabrication upload can show an instant estimate; the maker sends the real quote, and the customer pays only after accepting it.
+## What the product does
 
-Listed prices are what checkout charges. There is no volume discount and no GST tax invoice. A regional admin sees only their own cities.
-
-## 🌐 Where it runs
-
-This repository is the production codebase. `elbotrob.me` is attached in Route 53 and CloudFront. The Fargate services behind that name are started with Terraform when the stack is brought up.
-
-The separate demo app is on Render: [https://spacebornecomdemo-1.onrender.com](https://spacebornecomdemo-1.onrender.com)
+- The shop delivers its own orders. After dispatch the rider's phone shares its position and the customer follows it on the order page.
+- The handover code is made at the door, expires, and locks after repeated wrong guesses.
+- Sellers see unmet copilot searches inside their delivery radius.
+- A fabrication upload can show an instant estimate; the maker sends the real quote and the customer pays only after accepting it.
+- Listed prices are what checkout charges. There is no volume discount and no GST tax invoice yet.
