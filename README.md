@@ -88,7 +88,7 @@ flowchart TD
 |---|---|---|
 | Front door | Public ALB | HTTPS only (TLS 1.3; port 80 redirects). Sends shoppers to the storefront, `vendor.<domain>` to Seller Hub and `/v1/*` to the API. `/v1/admin*` is refused at the ALB. Port 8080 opens only on a stack with no certificate. |
 | Edge cache | CloudFront (optional) | Written in Terraform and switched off with `enable_cloudfront = false` until AWS verifies the account. The domain points at the ALB meanwhile. |
-| Compute | ECS Fargate | Runs the apps, the API and the worker in private subnets with no public IPs. |
+| Compute | ECS Fargate | 8 services in private subnets with no public IPs, one container per task: 10 tasks at rest, up to 21 under load (table below). |
 | Admin | Internal ALB + SSM bastion | The admin panel is not reachable from the internet; `ops/spaceborn.sh tunnel` opens it through AWS SSM. No SSH, no port 22. |
 | Database | RDS PostgreSQL 16 + pgvector | Orders, catalog, stock and product embeddings. Multi-AZ is a Terraform switch (`db_multi_az`). |
 | Connection pool | RDS Proxy | Shares a small set of warm database connections across every API and worker task, and rides out a Multi-AZ failover. Migrations connect directly. Switch: `enable_rds_proxy`. |
@@ -179,6 +179,20 @@ GitHub Actions runs the same full suite on every push, against a pgvector Postgr
 | `down.sh` | Lifts deletion protection, then destroys everything except the image repositories |
 
 Safeguards: RDS, the ALB and DynamoDB keep deletion protection in production unless `allow_teardown` is set; ECR scans every image on push; secrets live in Secrets Manager.
+
+## Containers and scaling
+
+| Service | At rest | Max | Scales on |
+|---|---|---|---|
+| API | 2 | 6 | CPU and ALB requests per task |
+| Storefront | 2 | 6 | CPU and ALB requests per task |
+| Copilot | 1 | 4 | CPU |
+| Seller Hub | 1 | 2 | CPU |
+| Worker, consumer, CAD worker, admin panel | 1 each | 1 each | fixed |
+
+ECS adds a task when average CPU passes 70% (`cpu_scale_target`) or, for the API and storefront, when requests per task pass their target. The consumer runs exactly one copy so Kafka events are read in order.
+
+**Why the API is its own Express service, not Next.js routes.** Four apps (storefront, Seller Hub, admin panel, copilot) call the same API, so it does not live inside one of them. The same code also runs nonstop as the worker and the Kafka consumer, which Next.js request handlers cannot do. And it scales apart from the pages. Next.js routes could serve the plain request and response endpoints, but the worker and consumer would still need a separate Node service.
 
 ## Current status
 
