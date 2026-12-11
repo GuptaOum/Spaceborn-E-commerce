@@ -29,7 +29,7 @@ log = logging.getLogger("copilot")
 def make_model(settings: Settings) -> BaseChatModel:
     return ChatBedrockConverse(
         model_id=settings.model_id,
-        region_name=settings.aws_region,
+        region_name=settings.bedrock_region,
         temperature=0.2,
         max_tokens=settings.max_tokens,
         config=BotoConfig(connect_timeout=5, read_timeout=30, retries={"max_attempts": 2, "mode": "adaptive"}),

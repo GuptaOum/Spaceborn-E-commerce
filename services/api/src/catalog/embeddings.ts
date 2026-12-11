@@ -57,7 +57,7 @@ export function fromPgVector(value: unknown): number[] | null {
 
 let bedrock: BedrockRuntimeClient | null = null;
 function bedrockClient() {
-  bedrock ??= new BedrockRuntimeClient({ region: config.AWS_REGION });
+  bedrock ??= new BedrockRuntimeClient({ region: config.BEDROCK_REGION ?? config.AWS_REGION });
   return bedrock;
 }
 

@@ -139,14 +139,20 @@ variable "storefront_max_count" {
 
 variable "enable_cloudfront" {
   type        = bool
-  description = "Front the public load balancer with CloudFront. Gives edge caching and HTTPS while no domain is attached; ignored once acm_certificate_arn is set."
-  default     = true
+  description = "Front the public load balancer with CloudFront. Gives edge caching and HTTPS while no domain is attached. Off until AWS verifies the account for CloudFront."
+  default     = false
 }
 
 variable "mail_from" {
   type        = string
   description = "Verified SES sender for transactional mail. Empty disables email (events are only logged)."
   default     = ""
+}
+
+variable "bedrock_region" {
+  type        = string
+  description = "Region the API and copilot call Bedrock in. ap-south-1 has zero on-demand quota for the Titan embedding and Nova 2 Lite models on this account; us-west-2 has quota for all three. Empty means aws_region."
+  default     = "us-west-2"
 }
 
 variable "copilot_model_id" {

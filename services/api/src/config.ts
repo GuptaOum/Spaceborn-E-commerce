@@ -53,6 +53,8 @@ const schema = z.object({
   // Empty in local dev: a deterministic local embedder is used. Set these in AWS to use Bedrock.
   BEDROCK_TEXT_MODEL: z.string().optional().transform(unset),
   BEDROCK_IMAGE_MODEL: z.string().optional().transform(unset),
+  // Bedrock can live in another region than the rest of the stack (quota or model availability).
+  BEDROCK_REGION: z.string().optional().transform(unset),
   // Internal URL of the FastAPI copilot service and the shared secret both sides check. Unset: the
   // chat endpoint answers with plain nearby search results and no language model.
   COPILOT_URL: z.preprocess((v) => unset(v as string | undefined), z.string().url().optional()),

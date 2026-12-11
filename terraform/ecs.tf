@@ -90,8 +90,8 @@ data "aws_iam_policy_document" "backend_bedrock" {
   statement {
     actions = ["bedrock:InvokeModel"]
     resources = [
-      "arn:aws:bedrock:${var.aws_region}::foundation-model/amazon.titan-embed-text-v2:0",
-      "arn:aws:bedrock:${var.aws_region}::foundation-model/amazon.titan-embed-image-v1",
+      "arn:aws:bedrock:${local.bedrock_region}::foundation-model/amazon.titan-embed-text-v2:0",
+      "arn:aws:bedrock:${local.bedrock_region}::foundation-model/amazon.titan-embed-image-v1",
     ]
   }
 }
@@ -153,6 +153,7 @@ locals {
     { name = "UPLOADS_BUCKET", value = aws_s3_bucket.uploads.bucket },
     { name = "BEDROCK_TEXT_MODEL", value = "amazon.titan-embed-text-v2:0" },
     { name = "BEDROCK_IMAGE_MODEL", value = "amazon.titan-embed-image-v1" },
+    { name = "BEDROCK_REGION", value = local.bedrock_region },
     # Non-prod stacks may run with mock payments until real Razorpay keys are put in the app secret.
     { name = "PAYMENTS_ALLOW_MOCK", value = tostring(var.environment != "prod" || var.payments_mock) },
     { name = "MAIL_PROVIDER", value = var.mail_from == "" ? "log" : "ses" },

@@ -30,6 +30,7 @@ locals {
   internal_domain = aws_service_discovery_private_dns_namespace.internal.name
   kafka_bootstrap = var.kafka_bootstrap
   copilot_url     = "http://copilot.${local.internal_domain}:8000"
+  bedrock_region  = var.bedrock_region != "" ? var.bedrock_region : var.aws_region
   # "global.amazon.nova-2-lite-v1:0" -> "amazon.nova-2-lite-v1:0"
   copilot_base_model = replace(var.copilot_model_id, "/^(global|us|eu|apac|jp|au)\\./", "")
 }
@@ -178,7 +179,7 @@ data "aws_iam_policy_document" "copilot_bedrock" {
   statement {
     sid       = "InferenceProfile"
     actions   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
-    resources = ["arn:aws:bedrock:${var.aws_region}:${data.aws_caller_identity.current.account_id}:inference-profile/${var.copilot_model_id}"]
+    resources = ["arn:aws:bedrock:${local.bedrock_region}:${data.aws_caller_identity.current.account_id}:inference-profile/${var.copilot_model_id}"]
   }
 
   statement {
@@ -237,6 +238,7 @@ resource "aws_iam_role_policy" "ecs_exec_extra" {
 locals {
   copilot_environment = [
     { name = "AWS_REGION", value = var.aws_region },
+    { name = "BEDROCK_REGION", value = local.bedrock_region },
     { name = "BEDROCK_CHAT_MODEL", value = var.copilot_model_id },
     { name = "CATALOG_API_URL", value = "http://api.${local.internal_domain}:4000" },
   ]
