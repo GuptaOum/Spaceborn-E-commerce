@@ -221,12 +221,12 @@ resource "aws_iam_role_policy" "cad_worker_s3" {
   policy = data.aws_iam_policy_document.cad_worker_s3.json
 }
 
-# The broker needs no AWS access at all; the role only carries ECS Exec for debugging.
+# ECS Exec channel for the copilot and CAD worker, only while var.enable_ecs_exec is on.
 resource "aws_iam_role_policy" "ecs_exec_extra" {
-  for_each = {
+  for_each = var.enable_ecs_exec ? {
     copilot    = aws_iam_role.copilot_task.id
     cad_worker = aws_iam_role.cad_worker_task.id
-  }
+  } : {}
   name   = "ecs-exec"
   role   = each.value
   policy = data.aws_iam_policy_document.ecs_exec.json
@@ -266,6 +266,7 @@ locals {
 
   streams_backend_environment = [
     # CloudFront and the ALB each append to X-Forwarded-For; the API must skip both to see the viewer.
+    # Two hops is only sound because the ALB refuses /v1 requests that lack CloudFront's origin header (alb.tf).
     { name = "TRUST_PROXY_HOPS", value = local.cloudfront_enabled ? "2" : "1" },
     { name = "COPILOT_URL", value = local.copilot_url },
     { name = "AI_MEMORY_TABLE", value = aws_dynamodb_table.ai_memory.name },

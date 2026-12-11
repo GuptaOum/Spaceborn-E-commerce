@@ -28,6 +28,15 @@ locals {
   vendor_origin_host     = local.https_enabled ? "vendor-origin.${var.domain_name}" : aws_lb.public.dns_name
   origin_protocol        = local.https_enabled ? "https-only" : "http-only"
   cloudfront_custom_cert = local.https_enabled && var.cloudfront_certificate_arn != ""
+  origin_verify_header   = "X-Origin-Verify"
+}
+
+# The ALB stays publicly addressable, so CloudFront proves itself with a secret header that the
+# ALB's API rules require. Without it a direct caller could pick its own X-Forwarded-For entry.
+resource "random_password" "origin_verify" {
+  count   = local.cloudfront_enabled ? 1 : 0
+  length  = 48
+  special = false
 }
 
 # AWS-managed policies, referenced by ID so no custom policy has to be maintained.
@@ -51,6 +60,11 @@ resource "aws_cloudfront_distribution" "main" {
   origin {
     origin_id   = local.alb_origin_id
     domain_name = local.storefront_origin_host
+
+    custom_header {
+      name  = local.origin_verify_header
+      value = random_password.origin_verify[0].result
+    }
 
     custom_origin_config {
       http_port  = 80
@@ -124,6 +138,11 @@ resource "aws_cloudfront_distribution" "vendor" {
   origin {
     origin_id   = local.vendor_origin_id
     domain_name = local.vendor_origin_host
+
+    custom_header {
+      name  = local.origin_verify_header
+      value = random_password.origin_verify[0].result
+    }
 
     custom_origin_config {
       # Without a domain the vendor hub lives on the ALB's port 8080; with one it is routed by host.

@@ -149,6 +149,37 @@ resource "aws_lb_listener_rule" "vendor_api" {
       values = ["/v1/*"]
     }
   }
+
+  dynamic "condition" {
+    for_each = local.cloudfront_enabled ? [1] : []
+    content {
+      http_header {
+        http_header_name = local.origin_verify_header
+        values           = [random_password.origin_verify[0].result]
+      }
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "vendor_api_direct" {
+  count        = !local.https_enabled && local.cloudfront_enabled ? 1 : 0
+  listener_arn = aws_lb_listener.vendor_http[0].arn
+  priority     = 25
+
+  action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "application/json"
+      message_body = "{\"error\":\"forbidden\"}"
+      status_code  = "403"
+    }
+  }
+
+  condition {
+    path_pattern {
+      values = ["/v1/*"]
+    }
+  }
 }
 
 # Admin endpoints are only reachable through the internal load balancer.
@@ -179,6 +210,38 @@ resource "aws_lb_listener_rule" "api" {
   action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.api_public.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/v1/*"]
+    }
+  }
+
+  # Behind CloudFront the API trusts two X-Forwarded-For hops, so it must only see CloudFront's requests.
+  dynamic "condition" {
+    for_each = local.cloudfront_enabled ? [1] : []
+    content {
+      http_header {
+        http_header_name = local.origin_verify_header
+        values           = [random_password.origin_verify[0].result]
+      }
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "api_direct" {
+  count        = local.cloudfront_enabled ? 1 : 0
+  listener_arn = local.public_listener_arn
+  priority     = 25
+
+  action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "application/json"
+      message_body = "{\"error\":\"forbidden\"}"
+      status_code  = "403"
+    }
   }
 
   condition {

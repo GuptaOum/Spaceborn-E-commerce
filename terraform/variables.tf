@@ -143,6 +143,12 @@ variable "enable_cloudfront" {
   default     = false
 }
 
+variable "enable_ecs_exec" {
+  type        = bool
+  description = "Allow `aws ecs execute-command` shells into the tasks. A shell can read every secret injected into its task (DB master password, Firebase key, Razorpay secrets), so keep this off in production and turn it on only while debugging."
+  default     = false
+}
+
 variable "mail_from" {
   type        = string
   description = "Verified SES sender for transactional mail. Empty disables email (events are only logged)."

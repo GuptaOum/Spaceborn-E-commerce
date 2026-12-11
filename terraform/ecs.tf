@@ -120,10 +120,10 @@ data "aws_iam_policy_document" "ecs_exec" {
 }
 
 resource "aws_iam_role_policy" "ecs_exec" {
-  for_each = {
+  for_each = var.enable_ecs_exec ? {
     backend = aws_iam_role.backend_task.id
     web     = aws_iam_role.web_task.id
-  }
+  } : {}
   name   = "ecs-exec"
   role   = each.value
   policy = data.aws_iam_policy_document.ecs_exec.json
@@ -309,7 +309,7 @@ resource "aws_ecs_service" "service" {
   task_definition        = aws_ecs_task_definition.service[each.key].arn
   desired_count          = each.value.desired
   launch_type            = "FARGATE"
-  enable_execute_command = true
+  enable_execute_command = var.enable_ecs_exec
   propagate_tags         = "SERVICE"
 
   deployment_minimum_healthy_percent = each.value.min_healthy
