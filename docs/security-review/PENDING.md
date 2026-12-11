@@ -79,8 +79,7 @@ None of these has a demonstrated exploit. Grouped by area.
   a few wrong tries. Hashing them would need the code sent by SMS or email instead.
 
 **Frontends**
-- The CSP is a baseline (`frame-ancestors`, `base-uri`, `object-src`). Restricting `script-src` and
-  `connect-src` needs nonces for Next's inline scripts and an allow-list for Firebase and Razorpay.
-- Escape the demand-circle label in `GeoMap`, and every value in the packing slip.
-- Clear the saved profile, cart, wishlist and GST details on sign-out.
-- Add a test that pins `req.ip` under the documented proxy chains.
+- The CSP is a baseline (`frame-ancestors`, `base-uri`, `object-src`, `form-action`). Restricting
+  `script-src` and `connect-src` needs nonces for Next's inline scripts (which makes every page
+  render per request) and an allow-list for Firebase sign-in and Razorpay checkout. Check both flows
+  in a browser on a running stack before shipping it: a wrong policy breaks sign-in or payment.

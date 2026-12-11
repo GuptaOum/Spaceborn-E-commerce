@@ -52,17 +52,22 @@ function printPackingSlip(order: Order) {
           <div style="font-size: 11px; color: #666; margin-left: 22px;">SKU: ${escapeHtml(it.sku)} · ₹${escapeHtml(it.unitPrice)}</div>
         </td>
         <td style="padding: 5px 0; border-bottom: 1px dashed #ddd; text-align: right; vertical-align: top;">
-          ₹${it.lineTotal}
+          ₹${escapeHtml(it.lineTotal)}
         </td>
       </tr>`,
     )
     .join('');
 
+  // Every value from the order is escaped, numbers included: the slip is HTML in a new window.
+  const orderNumber = escapeHtml(order.orderNumber);
+  const placedAt = escapeHtml(new Date(order.placedAt || order.createdAt).toLocaleString('en-IN'));
+  const itemsTotal = escapeHtml(order.itemsTotal);
+  const itemCount = escapeHtml(order.items.length);
   win.document.write(`
     <!DOCTYPE html>
     <html>
       <head>
-        <title>Packing Slip #${order.orderNumber}</title>
+        <title>Packing Slip #${orderNumber}</title>
         <style>
           body { font-family: -apple-system, BlinkMacSystemFont, monospace, sans-serif; font-size: 12px; margin: 12px; color: #111; line-height: 1.4; }
           .header { text-align: center; border-bottom: 2px dashed #000; padding-bottom: 8px; margin-bottom: 8px; }
@@ -78,8 +83,8 @@ function printPackingSlip(order: Order) {
       <body>
         <div class="header">
           <div class="title">SPACEBORN DISPATCH SLIP</div>
-          <div>Order #${order.orderNumber}</div>
-          <div>${new Date(order.placedAt || order.createdAt).toLocaleString('en-IN')}</div>
+          <div>Order #${orderNumber}</div>
+          <div>${placedAt}</div>
         </div>
 
         <div class="section">
@@ -91,9 +96,9 @@ function printPackingSlip(order: Order) {
         </div>
 
         <div class="section">
-          <b>ITEMS CHECKLIST (${order.items.length} items):</b>
+          <b>ITEMS CHECKLIST (${itemCount} items):</b>
           <table>${itemsHtml}</table>
-          <div style="text-align: right; font-weight: bold; margin-top: 8px; font-size: 13px;">Items Total: ₹${order.itemsTotal}</div>
+          <div style="text-align: right; font-weight: bold; margin-top: 8px; font-size: 13px;">Items Total: ₹${itemsTotal}</div>
         </div>
 
         <div class="otp-box">

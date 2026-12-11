@@ -114,7 +114,8 @@ export function GeoMap({ markers, path = [], radius, className, follow = true }:
       if (marker.kind === 'demand') {
         const scale = 0.35 + 0.65 * ((marker.weight ?? 1) / maxWeight);
         L.circle(at, { radius: 350 + 1100 * scale, color: COLOURS.demand, weight: 1, fillColor: COLOURS.demand, fillOpacity: 0.18 + 0.32 * scale })
-          .bindTooltip(marker.label ?? '', { direction: 'top' })
+          // Leaflet renders a string tooltip as HTML; the label holds shopper search text.
+          .bindTooltip(escapeHtml(marker.label ?? ''), { direction: 'top' })
           .addTo(group);
         continue;
       }

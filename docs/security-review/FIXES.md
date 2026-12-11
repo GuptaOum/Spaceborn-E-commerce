@@ -185,3 +185,14 @@ From PENDING.md section 5, API:
 - Tests: role race, guest vs signed-in cart resolve, location coarsening; a flaky stream-groups test
   now picks the best-stocked product. CodeBuild: 21 files, 200 tests passing.
 
+## fix: frontend hardening items
+
+- **Escaping.** The demand-circle tooltip in `GeoMap` (Leaflet renders tooltip strings as HTML) and
+  every value on the vendor packing slip, numbers and dates included, are escaped.
+- **Sign-out on a shared computer.** Besides the cart, wishlist, GST details and drafts, signing out
+  now removes saved profile edits and the saved delivery point (`StoreContext`).
+- **Client address.** `test/client-ip.test.ts` pins `req.ip` behind the ALB (1 hop) and CloudFront plus
+  ALB (2 hops): a spoofed `X-Forwarded-For` entry is never the address that gets rate-limited.
+- **CSP.** Adds `form-action 'self'`. Nonce-based `script-src` is still open (PENDING.md).
+- CodeBuild: 22 files, 203 tests passing.
+

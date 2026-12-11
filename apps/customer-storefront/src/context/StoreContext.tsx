@@ -489,6 +489,14 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setCurrentUser,
     logoutUser: () => {
       forgetPersonalData();
+      try {
+        // Saved profile edits (name, phone, addresses) and the delivery point, which is often a home
+        // address. The next visitor picks their own location again.
+        localStorage.removeItem(KEYS.location);
+        for (const key of Object.keys(localStorage)) if (key.startsWith(KEYS.profile(''))) localStorage.removeItem(key);
+      } catch {
+        // Storage blocked: nothing was saved there either.
+      }
       void auth.signOut();
     },
     gstDetails,
