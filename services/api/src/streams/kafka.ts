@@ -1,5 +1,5 @@
 import { generateAuthToken } from 'aws-msk-iam-sasl-signer-js';
-import { Kafka, logLevel, Partitioners, type Producer, type SASLOptions } from 'kafkajs';
+import { ConfigResourceTypes, Kafka, logLevel, Partitioners, type Producer, type SASLOptions } from 'kafkajs';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 
@@ -25,13 +25,25 @@ const HOUR_MS = 60 * 60 * 1000;
  * more partitions (more consumers can share them) and a one-day history; order events keep a week so
  * a new consumer group can rebuild its tables by replaying them.
  */
-export const TOPIC_SPECS: Record<TopicName, { partitions: number; retentionMs: number }> = {
-  domain: { partitions: 3, retentionMs: 7 * 24 * HOUR_MS },
-  ai: { partitions: 3, retentionMs: 7 * 24 * HOUR_MS },
-  deadLetter: { partitions: 3, retentionMs: 14 * 24 * HOUR_MS },
-  riderLocations: { partitions: 6, retentionMs: 24 * HOUR_MS },
-  activity: { partitions: 3, retentionMs: 3 * 24 * HOUR_MS },
+const MIB = 1024 * 1024;
+
+/**
+ * Partitions and retention per topic. Size caps each partition as well as time, so a burst cannot
+ * fill a broker's disk before the time limit expires it: 18 partitions with three copies over three
+ * brokers is 18 per broker, at most about 8 GiB of a 20 GiB volume.
+ */
+export const TOPIC_SPECS: Record<TopicName, { partitions: number; retentionMs: number; retentionBytes: number }> = {
+  domain: { partitions: 3, retentionMs: 7 * 24 * HOUR_MS, retentionBytes: 512 * MIB },
+  ai: { partitions: 3, retentionMs: 7 * 24 * HOUR_MS, retentionBytes: 512 * MIB },
+  deadLetter: { partitions: 3, retentionMs: 14 * 24 * HOUR_MS, retentionBytes: 512 * MIB },
+  riderLocations: { partitions: 6, retentionMs: 24 * HOUR_MS, retentionBytes: 256 * MIB },
+  activity: { partitions: 3, retentionMs: 3 * 24 * HOUR_MS, retentionBytes: 512 * MIB },
 };
+
+const topicConfig = (name: TopicName) => [
+  { name: 'retention.ms', value: String(TOPIC_SPECS[name].retentionMs) },
+  { name: 'retention.bytes', value: String(TOPIC_SPECS[name].retentionBytes) },
+];
 
 export interface StreamMessage {
   key: string;
@@ -98,19 +110,27 @@ async function getProducer(): Promise<Producer> {
   return connecting;
 }
 
-/** Creates the topics if they are missing, so a consumer can subscribe before anything was produced. */
+/**
+ * Creates the topics if they are missing, so a consumer can subscribe before anything was produced,
+ * and sets the retention of topics that already exist (a stack created before the size caps).
+ */
 export async function ensureTopics(client: Kafka) {
   const admin = client.admin();
   await admin.connect();
   try {
+    const names = Object.keys(TOPICS) as TopicName[];
     await admin.createTopics({
       waitForLeaders: true,
-      topics: (Object.keys(TOPICS) as TopicName[]).map((name) => ({
+      topics: names.map((name) => ({
         topic: TOPICS[name],
         numPartitions: TOPIC_SPECS[name].partitions,
         replicationFactor: config.KAFKA_REPLICATION_FACTOR,
-        configEntries: [{ name: 'retention.ms', value: String(TOPIC_SPECS[name].retentionMs) }],
+        configEntries: topicConfig(name),
       })),
+    });
+    await admin.alterConfigs({
+      validateOnly: false,
+      resources: names.map((name) => ({ type: ConfigResourceTypes.TOPIC, name: TOPICS[name], configEntries: topicConfig(name) })),
     });
   } finally {
     await admin.disconnect().catch(() => undefined);

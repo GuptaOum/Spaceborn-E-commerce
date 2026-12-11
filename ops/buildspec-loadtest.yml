@@ -6,11 +6,15 @@ version: 0.2
 env:
   variables:
     K6_VERSION: "0.57.0"
+    # From the release's k6-v0.57.0-checksums.txt. Change both lines together.
+    K6_SHA256: "49b1072c29d3682a1ea2ec98df9d17f2bd1cfabb27c1c5e01050766848925c74"
 
 phases:
   install:
     commands:
-      - curl -fsSL "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-amd64.tar.gz" | tar -xz
+      - curl -fsSL -o k6.tar.gz "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-amd64.tar.gz"
+      - echo "${K6_SHA256}  k6.tar.gz" | sha256sum -c -
+      - tar -xzf k6.tar.gz
       - mv "k6-v${K6_VERSION}-linux-amd64/k6" /usr/local/bin/k6
       - k6 version
   build:

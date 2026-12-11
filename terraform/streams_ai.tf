@@ -149,6 +149,8 @@ data "aws_iam_policy_document" "backend_kafka" {
     actions = [
       "kafka-cluster:CreateTopic",
       "kafka-cluster:DescribeTopic",
+      "kafka-cluster:DescribeTopicDynamicConfiguration",
+      "kafka-cluster:AlterTopicDynamicConfiguration",
       "kafka-cluster:ReadData",
       "kafka-cluster:WriteData",
     ]

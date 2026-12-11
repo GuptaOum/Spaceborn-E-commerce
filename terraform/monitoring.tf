@@ -340,3 +340,25 @@ output "dashboard_url" {
   description = "CloudWatch dashboard for the stack."
   value       = "https://${var.aws_region}.console.aws.amazon.com/cloudwatch/home?region=${var.aws_region}#dashboards/dashboard/${aws_cloudwatch_dashboard.main.dashboard_name}"
 }
+
+# A broker whose data disk fills stops taking writes, and every event then waits in the outbox.
+# One alarm per broker once Kafka is attached; the cluster is created by terraform/kafka.
+resource "aws_cloudwatch_metric_alarm" "msk_disk" {
+  count               = var.kafka_bootstrap == "" ? 0 : 3
+  alarm_name          = "${local.name}-msk-broker-${count.index + 1}-disk"
+  alarm_description   = "Kafka broker ${count.index + 1} data disk is over 75% full."
+  namespace           = "AWS/Kafka"
+  metric_name         = "KafkaDataLogsDiskUsed"
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 2
+  threshold           = 75
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  dimensions = {
+    "Cluster Name" = "${local.name}-kafka"
+    "Broker ID"    = tostring(count.index + 1)
+  }
+  alarm_actions = [aws_sns_topic.alerts.arn]
+  ok_actions    = [aws_sns_topic.alerts.arn]
+}

@@ -5,6 +5,33 @@ resource "aws_ecs_cluster" "main" {
     name  = "containerInsights"
     value = "enabled"
   }
+
+  # While ECS Exec is on, every shell session is encrypted with its own key and every command and
+  # its output is logged, so a debugging session leaves a record.
+  dynamic "configuration" {
+    for_each = var.enable_ecs_exec ? [1] : []
+    content {
+      execute_command_configuration {
+        kms_key_id = aws_kms_key.ecs_exec[0].arn
+        logging    = "OVERRIDE"
+        log_configuration {
+          cloud_watch_log_group_name = aws_cloudwatch_log_group.ecs_exec[0].name
+        }
+      }
+    }
+  }
+}
+
+resource "aws_kms_key" "ecs_exec" {
+  count               = var.enable_ecs_exec ? 1 : 0
+  description         = "${local.name} ECS Exec sessions"
+  enable_key_rotation = true
+}
+
+resource "aws_cloudwatch_log_group" "ecs_exec" {
+  count             = var.enable_ecs_exec ? 1 : 0
+  name              = "/ecs/${local.name}/exec"
+  retention_in_days = var.log_retention_days
 }
 
 resource "aws_ecs_cluster_capacity_providers" "main" {
@@ -117,6 +144,28 @@ data "aws_iam_policy_document" "ecs_exec" {
       "ssmmessages:OpenDataChannel",
     ]
     resources = ["*"]
+  }
+  # The session key and the session log (see the cluster's execute_command_configuration).
+  dynamic "statement" {
+    for_each = var.enable_ecs_exec ? [1] : []
+    content {
+      actions   = ["kms:Decrypt"]
+      resources = [aws_kms_key.ecs_exec[0].arn]
+    }
+  }
+  dynamic "statement" {
+    for_each = var.enable_ecs_exec ? [1] : []
+    content {
+      actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
+      resources = ["${aws_cloudwatch_log_group.ecs_exec[0].arn}:*"]
+    }
+  }
+  dynamic "statement" {
+    for_each = var.enable_ecs_exec ? [1] : []
+    content {
+      actions   = ["logs:DescribeLogGroups"]
+      resources = ["*"]
+    }
   }
 }
 
@@ -263,7 +312,7 @@ locals {
     cad-worker = {
       image     = local.image["cad-worker"], cpu = 1024, memory = 2048, port = null
       command   = null, environment = local.cad_worker_environment, secrets = local.cad_worker_secrets
-      task_role = aws_iam_role.cad_worker_task.arn, sg = aws_security_group.worker.id
+      task_role = aws_iam_role.cad_worker_task.arn, sg = aws_security_group.cad_worker.id
       desired   = 1, target_groups = []
       discovery = null, min_healthy = 100, max_percent = 200
     }

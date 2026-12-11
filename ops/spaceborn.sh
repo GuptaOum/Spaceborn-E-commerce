@@ -45,6 +45,8 @@ REGION="${AWS_REGION:-ap-south-1}"
 CLUSTER="spaceborn-prod"
 DB_INSTANCE="spaceborn-prod-db"
 BUILD_PROJECT="spaceborn-build"
+# Tests and load tests: a project whose role cannot push images (terraform/codebuild.tf).
+CHECK_PROJECT="spaceborn-checks"
 # name:desired-count when running. Every service is listed so `stop` really stops all compute.
 SERVICES="api:2 worker:2 consumer:1 rider-stream:1 copilot:1 cad-worker:1 storefront:2 vendor-hub:1 admin-panel:1"
 
@@ -67,6 +69,19 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 aws_() { aws --region "$REGION" "$@"; }
 tf() { terraform -chdir="$TF_DIR" "$@"; }
 tf_output() { tf output -raw "$1" 2>/dev/null || true; }
+
+# A path the AWS CLI can open: on Git Bash it is a Windows program and needs C:/..., not /tmp/...
+native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
+
+# The checks project, or the image-build project on a stack that has not created it yet.
+check_project() {
+  if aws_ codebuild batch-get-projects --names "$CHECK_PROJECT" --query 'projects[0].name' --output text 2>/dev/null | grep -qx "$CHECK_PROJECT"; then
+    echo "$CHECK_PROJECT"
+  else
+    warn "No $CHECK_PROJECT project yet (apply terraform/codebuild.tf); using $BUILD_PROJECT, which can push images." >&2
+    echo "$BUILD_PROJECT"
+  fi
+}
 
 account_id() { aws_ sts get-caller-identity --query Account --output text; }
 state_bucket() { echo "spaceborn-tfstate-$(account_id)"; }
@@ -383,6 +398,7 @@ cmd_up() {
   tf apply -auto-approve -input=false \
     -target=aws_route_table_association.msk -target=aws_security_group.kafka \
     -target=aws_codebuild_project.build -target=aws_iam_role_policy.codebuild \
+    -target=aws_codebuild_project.checks -target=aws_iam_role_policy.codebuild_checks \
     -target=aws_s3_bucket_public_access_block.build -target=aws_s3_bucket_server_side_encryption_configuration.build
 
   kafka_log="$KAFKA_DIR/apply.log"
@@ -471,7 +487,7 @@ cmd_start() {
 }
 
 cmd_test() {
-  local zip build_bucket build_id status stream
+  local zip build_bucket build_id status stream project
   build_bucket="spaceborn-build-$(account_id)"
   info "Packaging the working tree"
   zip="$(mktemp -u).zip"
@@ -488,7 +504,8 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
   rm -f "$zip"
 
   info "Running the tests on CodeBuild"
-  build_id="$(aws_ codebuild start-build --project-name "$BUILD_PROJECT"     --source-location-override "$build_bucket/src-test.zip" --buildspec-override ops/buildspec-test.yml     --query 'build.id' --output text)"
+  project="$(check_project)"
+  build_id="$(aws_ codebuild start-build --project-name "$project"     --source-location-override "$build_bucket/src-test.zip" --buildspec-override ops/buildspec-test.yml     --query 'build.id' --output text)"
   while :; do
     sleep 20
     status="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].buildStatus' --output text)"
@@ -496,14 +513,14 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
     [[ "$status" == "IN_PROGRESS" ]] || break
   done
   stream="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].logs.streamName' --output text)"
-  PYTHONUTF8=1 MSYS_NO_PATHCONV=1 aws_ logs get-log-events --start-from-head --log-group-name "/aws/codebuild/$BUILD_PROJECT" --log-stream-name "$stream"     --query 'events[].message' --output text | tr '	' '
+  PYTHONUTF8=1 MSYS_NO_PATHCONV=1 aws_ logs get-log-events --start-from-head --log-group-name "/aws/codebuild/$project" --log-stream-name "$stream"     --query 'events[].message' --output text | tr '	' '
 ' | grep -aE 'Test Files|Tests |FAIL|✓ test|× |error TS' | tail -40
-  [[ "$status" == "SUCCEEDED" ]] || die "Tests $status. Full log: aws logs tail /aws/codebuild/$BUILD_PROJECT --log-stream-names $stream --region $REGION"
+  [[ "$status" == "SUCCEEDED" ]] || die "Tests $status. Full log: aws logs tail /aws/codebuild/$project --log-stream-names $stream --region $REGION"
   ok "All tests passed"
 }
 
 cmd_loadtest() {
-  local peak="${1:-300}" base build_bucket zip build_id status stream before after
+  local peak="${1:-300}" base build_bucket zip build_id status stream before after project
   [[ "$peak" =~ ^[0-9]+$ ]] || die "Usage: ops/spaceborn.sh loadtest [peak-shoppers]"
   base="$(tf_output storefront_url)"
   [[ -n "$base" ]] || die "No storefront_url output: is the stack up?"
@@ -519,8 +536,9 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
   aws_ s3 cp "$zip" "s3://$build_bucket/src-loadtest.zip" --only-show-errors
   rm -f "$zip"
 
+  project="$(check_project)"
   info "Load testing $base with up to $peak shoppers (about 11 minutes). Dashboard: $(tf_output dashboard_url)"
-  build_id="$(aws_ codebuild start-build --project-name "$BUILD_PROJECT" \
+  build_id="$(aws_ codebuild start-build --project-name "$project" \
     --source-location-override "$build_bucket/src-loadtest.zip" --buildspec-override ops/buildspec-loadtest.yml \
     --environment-variables-override "name=BASE_URL,value=$base,type=PLAINTEXT" "name=PEAK_VUS,value=$peak,type=PLAINTEXT" \
     --query 'build.id' --output text)"
@@ -532,11 +550,11 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
     [[ "$status" == "IN_PROGRESS" ]] || break
   done
   stream="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].logs.streamName' --output text)"
-  PYTHONUTF8=1 MSYS_NO_PATHCONV=1 aws_ logs get-log-events --start-from-head --log-group-name "/aws/codebuild/$BUILD_PROJECT" --log-stream-name "$stream" \
+  PYTHONUTF8=1 MSYS_NO_PATHCONV=1 aws_ logs get-log-events --start-from-head --log-group-name "/aws/codebuild/$project" --log-stream-name "$stream" \
     --query 'events[].message' --output text | tr '\t' '\n' | grep -aE 'http_req_duration|http_req_failed|http_reqs|iterations|vus_max|product_page_ms|checks|✓|✗' | tail -30
   echo
   ok "API tasks: $before before the test, $after at the end (scale-in follows over the next minutes)."
-  [[ "$status" == "SUCCEEDED" ]] || die "Load test $status: a threshold failed or k6 errored. Full log: aws logs tail /aws/codebuild/$BUILD_PROJECT --log-stream-names $stream --region $REGION"
+  [[ "$status" == "SUCCEEDED" ]] || die "Load test $status: a threshold failed or k6 errored. Full log: aws logs tail /aws/codebuild/$project --log-stream-names $stream --region $REGION"
   ok "Thresholds held: under 1% errors, p95 under 800 ms, p99 under 2 s."
 }
 
@@ -709,17 +727,26 @@ cmd_secrets() {
     key_id="REPLACE_ME"; key_secret="REPLACE_ME"; webhook_secret="REPLACE_ME"
   fi
   [[ "$key_id" == REPLACE_ME || ( "$key_id" == rzp_* && -n "$key_secret" ) ]] || die "Razorpay Key Id must start with rzp_ and the secret cannot be empty."
-  payload="$(SA_FILE="$sa_file" KEY_ID="$key_id" KEY_SECRET="$key_secret" WEBHOOK="$webhook_secret" python -c '
+  # The secret never goes on a command line (any local process can read those): Python writes it
+  # to a file only this user can read, the AWS CLI reads it from there, and the file is removed.
+  local secret_dir secret_file
+  secret_dir="$(umask 077 && mktemp -d)"
+  secret_file="$secret_dir/app-secret.json"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$secret_dir'" RETURN
+  SA_FILE="$sa_file" KEY_ID="$key_id" KEY_SECRET="$key_secret" WEBHOOK="$webhook_secret" OUT="$secret_file" python -c '
 import json, os
 sa = json.load(open(os.environ["SA_FILE"], encoding="utf-8"))
 assert sa.get("type") == "service_account", "not a service account file"
-print(json.dumps({
-  "FIREBASE_SERVICE_ACCOUNT_JSON": json.dumps(sa),
-  "RAZORPAY_KEY_ID": os.environ["KEY_ID"],
-  "RAZORPAY_KEY_SECRET": os.environ["KEY_SECRET"],
-  "RAZORPAY_WEBHOOK_SECRET": os.environ["WEBHOOK"],
-}))')"
-  aws_ secretsmanager put-secret-value --secret-id "$CLUSTER/app" --secret-string "$payload" --query VersionId --output text >/dev/null
+with open(os.environ["OUT"], "w", encoding="utf-8") as out:
+    json.dump({
+        "FIREBASE_SERVICE_ACCOUNT_JSON": json.dumps(sa),
+        "RAZORPAY_KEY_ID": os.environ["KEY_ID"],
+        "RAZORPAY_KEY_SECRET": os.environ["KEY_SECRET"],
+        "RAZORPAY_WEBHOOK_SECRET": os.environ["WEBHOOK"],
+    }, out)'
+  aws_ secretsmanager put-secret-value --secret-id "$CLUSTER/app" \
+    --secret-string "file://$(native_path "$secret_file")" --query VersionId --output text >/dev/null
   ok "Stored in $CLUSTER/app. You can delete $sa_file now."
 }
 

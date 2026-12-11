@@ -250,3 +250,19 @@ describe('role sync', () => {
     expect(rows[0]!.role).toBe('vendor');
   });
 });
+
+describe('migration checksums', () => {
+  it('records a checksum for every applied migration and stops when an applied one was edited', async () => {
+    const { migrate } = await import('../src/db/migrate.js');
+    const missing = await db.pool.query(`select count(*)::int as n from schema_migrations where checksum is null`);
+    expect(missing.rows[0]!.n).toBe(0);
+    const [first] = (await db.pool.query<{ name: string; checksum: string }>('select name, checksum from schema_migrations order by name limit 1')).rows;
+    await db.pool.query('update schema_migrations set checksum = $2 where name = $1', [first!.name, 'edited']);
+    try {
+      await expect(migrate()).rejects.toThrow(`Applied migrations were edited: ${first!.name}`);
+    } finally {
+      await db.pool.query('update schema_migrations set checksum = $2 where name = $1', [first!.name, first!.checksum]);
+    }
+    await expect(migrate()).resolves.toBeUndefined();
+  });
+});

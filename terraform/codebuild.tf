@@ -150,3 +150,65 @@ resource "aws_codebuild_project" "build" {
     }
   }
 }
+
+# Tests and load tests run in their own project and role. That role can read its source and write
+# its logs, nothing else: no ECR push, so code under test can never replace a production image.
+resource "aws_cloudwatch_log_group" "checks" {
+  name              = "/aws/codebuild/spaceborn-checks"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_iam_role" "codebuild_checks" {
+  name               = "${local.name}-codebuild-checks"
+  assume_role_policy = data.aws_iam_policy_document.codebuild_assume.json
+}
+
+data "aws_iam_policy_document" "codebuild_checks" {
+  statement {
+    sid       = "ReadSource"
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = ["${aws_s3_bucket.build.arn}/src-test.zip", "${aws_s3_bucket.build.arn}/src-loadtest.zip"]
+  }
+  statement {
+    sid       = "Logs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.checks.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "codebuild_checks" {
+  name   = "read-source-write-logs"
+  role   = aws_iam_role.codebuild_checks.id
+  policy = data.aws_iam_policy_document.codebuild_checks.json
+}
+
+resource "aws_codebuild_project" "checks" {
+  name          = "spaceborn-checks"
+  description   = "Runs the Spaceborn test suite and load tests; cannot push images"
+  service_role  = aws_iam_role.codebuild_checks.arn
+  build_timeout = 30
+
+  source {
+    type      = "S3"
+    location  = "${aws_s3_bucket.build.bucket}/src-test.zip"
+    buildspec = "ops/buildspec-test.yml"
+  }
+
+  artifacts {
+    type = "NO_ARTIFACTS"
+  }
+
+  environment {
+    compute_type    = "BUILD_GENERAL1_MEDIUM"
+    image           = "aws/codebuild/amazonlinux2-x86_64-standard:5.0"
+    type            = "LINUX_CONTAINER"
+    privileged_mode = true # the throwaway Postgres runs in Docker
+  }
+
+  logs_config {
+    cloudwatch_logs {
+      group_name = aws_cloudwatch_log_group.checks.name
+    }
+  }
+}
+

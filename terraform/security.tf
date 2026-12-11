@@ -129,6 +129,39 @@ resource "aws_security_group" "worker" {
   }
 }
 
+# The CAD worker parses customer-uploaded 3D files, the riskiest input on the stack, so it gets the
+# least reach: Postgres and Redis inside the VPC, and HTTPS for AWS APIs (S3, ECR, logs, secrets).
+# By port and VPC range, not by group, so the database and Redis groups can name this one without a cycle.
+resource "aws_security_group" "cad_worker" {
+  name        = "${local.name}-cad-worker"
+  description = "CAD worker, no inbound; Postgres, Redis and HTTPS out only"
+  vpc_id      = aws_vpc.main.id
+
+  egress {
+    description = "PostgreSQL (database or RDS Proxy)"
+    from_port   = 5432
+    to_port     = 5432
+    protocol    = "tcp"
+    cidr_blocks = [var.vpc_cidr]
+  }
+
+  egress {
+    description = "Redis"
+    from_port   = 6379
+    to_port     = 6379
+    protocol    = "tcp"
+    cidr_blocks = [var.vpc_cidr]
+  }
+
+  egress {
+    description = "HTTPS to AWS APIs"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
 resource "aws_security_group" "bastion" {
   name        = "${local.name}-bastion"
   description = "SSM-managed jump host, no inbound traffic"
@@ -156,6 +189,7 @@ resource "aws_security_group" "db" {
     security_groups = [
       aws_security_group.api.id,
       aws_security_group.worker.id,
+      aws_security_group.cad_worker.id,
       aws_security_group.bastion.id,
     ]
   }

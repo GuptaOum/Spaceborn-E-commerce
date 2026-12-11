@@ -196,3 +196,26 @@ From PENDING.md section 5, API:
 - **CSP.** Adds `form-action 'self'`. Nonce-based `script-src` is still open (PENDING.md).
 - CodeBuild: 22 files, 203 tests passing.
 
+## fix: infrastructure and CI hardening items
+
+- **Migration checksums.** `schema_migrations` records a SHA-256 of each file (line endings ignored).
+  Rows from before are filled in from the current files; after that, an edited applied migration
+  stops `migrate` with its name (`src/db/migrate.ts`).
+- **Kafka disk.** Every topic has `retention.bytes` as well as `retention.ms`, set on create and on
+  existing topics (`TOPIC_SPECS`, `ensureTopics`; IAM allows the topic config calls). Brokers default
+  to 512 MiB per partition and no longer auto-create topics (`terraform/kafka`). One CloudWatch alarm
+  per broker at 75% data disk (`terraform/monitoring.tf`).
+- **CAD worker network.** Its own security group: Postgres and Redis inside the VPC and HTTPS out,
+  nothing else; the database, proxy and Redis groups admit it by name.
+- **ECS Exec.** When switched on, sessions are encrypted with their own KMS key and logged to
+  `/ecs/<name>/exec`; task roles get only the decrypt and log permissions that needs.
+- **App secret upload.** `ops/spaceborn.sh secrets` writes the JSON to a file only the user can read
+  and passes `file://` to the AWS CLI; the secret is never a command-line argument.
+- **Test builds.** New `spaceborn-checks` CodeBuild project with a role that reads its source and
+  writes logs only; `test` and `loadtest` use it (falling back, with a warning, until it is created).
+  The k6 download is checked against its published SHA-256.
+- **Pinned inputs.** Base images (`node:20-alpine`, `python:3.12-slim`), the Dockerfile frontend and the
+  Postgres test image are pinned by digest; the RDS and Amazon Root CA bundles by `ADD --checksum`.
+  Verified with a no-push CodeBuild build of the API and CAD worker images.
+- CodeBuild: 22 files, 204 tests passing. `terraform fmt` and `validate` pass for both stacks.
+

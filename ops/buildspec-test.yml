@@ -8,7 +8,7 @@ phases:
     runtime-versions:
       nodejs: 22
     commands:
-      - docker run -d --name testpg -e POSTGRES_USER=spaceborn -e POSTGRES_PASSWORD=spaceborn -p 54329:5432 pgvector/pgvector:pg16
+      - docker run -d --name testpg -e POSTGRES_USER=spaceborn -e POSTGRES_PASSWORD=spaceborn -p 54329:5432 pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
       - npm ci --no-audit --no-fund
   build:
     commands:

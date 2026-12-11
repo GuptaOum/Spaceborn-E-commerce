@@ -23,6 +23,7 @@ resource "aws_security_group" "db_proxy" {
     security_groups = [
       aws_security_group.api.id,
       aws_security_group.worker.id,
+      aws_security_group.cad_worker.id,
       aws_security_group.bastion.id,
     ]
   }

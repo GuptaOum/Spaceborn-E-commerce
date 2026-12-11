@@ -119,11 +119,12 @@ resource "aws_msk_configuration" "kafka" {
   kafka_versions = [var.msk_kafka_version]
 
   server_properties = <<-EOT
-    auto.create.topics.enable = true
+    auto.create.topics.enable = false
     default.replication.factor = 3
     min.insync.replicas = 2
     num.partitions = 3
     log.retention.hours = 168
+    log.retention.bytes = 536870912
     unclean.leader.election.enable = false
   EOT
 }

@@ -53,21 +53,22 @@ order. On a stack that is already running:
 None of these has a demonstrated exploit. Grouped by area.
 
 **Infrastructure and CI**
-- ECS Exec, when switched on: add an encrypted, logged `execute_command_configuration` on the cluster
-  and scope `ecs:ExecuteCommand` by condition.
-- Give the CAD worker its own security group (Redis and database only).
-- `ops/spaceborn.sh secrets` passes the secret JSON as a command-line argument; pipe it through
-  stdin instead.
+- Not applied yet: the CAD worker's security group, the `spaceborn-checks` build project and role,
+  the MSK disk alarms, the ECS Exec settings and the Kafka task permissions take effect on the next
+  `ops/spaceborn.sh up` or deploy. Until then `ops/spaceborn.sh test` falls back to the image-build
+  project and says so. The MSK broker setting (`auto.create.topics.enable = false`,
+  `log.retention.bytes`) applies on the next `terraform/kafka` apply.
+- Scope `ecs:ExecuteCommand` by condition (cluster, and a tag on the task) on the operator identity,
+  once there is one other than the root user (see section 1).
 - Importing the app secret version stores its values in Terraform state; keep the state bucket tightly
   scoped.
-- Test and load-test builds reuse the image-build role, which can push to the production image
-  repositories; give them a separate role. Pin the k6 download by checksum.
-- Verify an image's provenance before `reusable_tag` re-tags it.
+- Sign images at build time (for example AWS Signer or cosign) and verify the signature before
+  `reusable_tag` re-tags one. Today only the image-build role can push and tags are immutable.
 - The first deploy after the build-inputs change rebuilds the three web images once, since older
   images carry no `in-<hash>` tag yet.
-- Pin Docker base images by digest and checksum the downloaded CA bundles.
-- Kafka topics: set `retention.bytes` and add an MSK disk alarm (producer auto-creation is off).
-- Migrations are tracked by name only; add a checksum so edited migrations are noticed.
+- Pinned versions need updating by hand: base image digests in the Dockerfiles, the CA bundle
+  checksums (AWS adds certificates to the RDS bundle now and then, which fails the build until the
+  checksum is updated), the Postgres test image and k6.
 
 **API**
 - The next deploy must run the migrate task before the API task moves to `spaceborn_api`;
