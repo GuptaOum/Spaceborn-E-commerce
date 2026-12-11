@@ -7,6 +7,7 @@ A source review of the AWS production stack and the services it runs, followed b
 | [FINDINGS.md](FINDINGS.md) | What the review found: 18 leads and the most relevant hardening notes |
 | [FIXES.md](FIXES.md) | What was changed, by commit, and which finding each change closes |
 | [PENDING.md](PENDING.md) | What is still open: account actions, HTTPS, remaining hardening, rollout steps |
+| [HANDOFF.md](HANDOFF.md) | How to carry on: owner's ground rules, current state, how to check a change, next steps |
 
 ## Scope
 

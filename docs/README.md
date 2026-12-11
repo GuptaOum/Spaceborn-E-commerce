@@ -19,6 +19,10 @@ Welcome to the **Spaceborn Documentation Hub**. This directory contains the comp
 - [**`AUTH_AND_INFRASTRUCTURE.md`**](./AUTH_AND_INFRASTRUCTURE.md)  
   Detailed guide on how **Customer**, **Vendor**, and **Admin** authenticate, sign-in endpoints, Air-Gapped SSM tunnel access, and developer whitelist fallback logic.
 
+### 🔒 Security Review (December 2026)
+- [**`security-review/`**](./security-review/README.md)  
+  Findings, fixes by commit, open items, and a handoff for whoever continues the work.
+
 ### 🗺️ Visual Architecture Diagram
 - [**`architecture.svg`**](./architecture.svg)  
   High-resolution SVG diagram of the 4-tier AWS infrastructure layout.
