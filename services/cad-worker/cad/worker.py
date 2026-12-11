@@ -7,6 +7,7 @@ import re
 import socket
 
 import psycopg
+import redis
 from botocore.exceptions import BotoCoreError, ClientError
 from celery import Celery
 from celery.exceptions import SoftTimeLimitExceeded
@@ -35,6 +36,42 @@ app.conf.update(
     broker_transport_options={"visibility_timeout": 900},
     worker_hijack_root_logger=False,
 )
+
+# A file that kills the process (out of memory, hard time limit) never reaches an except block, and
+# task_reject_on_worker_lost hands it straight back to the queue. A marker set before parsing and
+# cleared on every normal exit counts those deaths, so the file is failed instead of looping forever.
+MAX_CRASHES = 2
+CRASH_TTL_SECONDS = 86_400
+_markers = redis.Redis.from_url(settings.REDIS_URL, socket_timeout=5)
+
+
+def _crash_marker(file_id: str) -> str:
+    return f"cad:crashes:{file_id}"
+
+
+def _previous_crashes(file_id: str) -> int:
+    try:
+        return int(_markers.get(_crash_marker(file_id)) or 0)
+    except (redis.RedisError, ValueError):
+        log.warning("crash marker unavailable for %s", file_id)
+        return 0
+
+
+def _mark_running(file_id: str) -> None:
+    try:
+        key = _crash_marker(file_id)
+        _markers.incr(key)
+        _markers.expire(key, CRASH_TTL_SECONDS)
+    except redis.RedisError:
+        log.warning("could not set crash marker for %s", file_id)
+
+
+def _clear_running(file_id: str) -> None:
+    try:
+        _markers.delete(_crash_marker(file_id))
+    except redis.RedisError:
+        log.warning("could not clear crash marker for %s", file_id)
+
 
 JOB_QUERY = """
   select f.storage_key, f.file_name, j.kind::text, j.material, j.quantity, l.max_x_mm, l.max_y_mm, l.max_z_mm
@@ -79,10 +116,20 @@ def analyze_cad_file(file_id: str) -> str:
         if ext not in MESH_FORMATS:
             _save(conn, file_id, "unsupported")
             return "unsupported"
+        if _previous_crashes(file_id) >= MAX_CRASHES:
+            log.error("analysis of %s killed the worker %d times; giving up", file_id, MAX_CRASHES)
+            _save(conn, file_id, "failed", error="RejectedFile: the file could not be analysed within the worker's limits")
+            _clear_running(file_id)
+            return "failed"
+        _mark_running(file_id)
         try:
-            data = storage.read(key)
-            metrics = analyze(data, ext, (mx, my, mz))
-            est = estimate(metrics, kind, material, quantity)
+            try:
+                data = storage.read(key)
+                metrics = analyze(data, ext, (mx, my, mz))
+                est = estimate(metrics, kind, material, quantity)
+            finally:
+                # Getting here at all, with a result or an exception, means the process survived.
+                _clear_running(file_id)
         except UnsupportedFormat:
             _save(conn, file_id, "unsupported")
             return "unsupported"

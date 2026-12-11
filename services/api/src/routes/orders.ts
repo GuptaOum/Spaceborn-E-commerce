@@ -3,7 +3,9 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { currentUser, requireAuth } from '../auth.js';
 import { pool } from '../db/pool.js';
-import { badRequest, conflict, parse } from '../errors.js';
+import { badRequest, conflict, HttpError, parse } from '../errors.js';
+import { consume } from '../lib/rateLimit.js';
+import { acquireStream } from '../lib/streamSlots.js';
 import { MAX_ITEMS_PER_LINE } from '../orders/pricing.js';
 import {
   cancelForCustomer,
@@ -42,6 +44,13 @@ ordersRouter.post('/', placeOrderLimiter, async (req, res) => {
     throw badRequest('Idempotency-Key header (8-80 url-safe characters) is required');
   }
   const body = parse(placeOrderBody, req.body);
+  // Cancelling an unpaid checkout releases its stock at once, so without a daily cap one account
+  // could keep re-reserving the same shelf all day.
+  const daily = await consume(`u:${currentUser(req).uid}`, [{ name: 'checkouts1d', seconds: 86_400, max: 30 }]);
+  if (!daily.allowed) {
+    res.setHeader('Retry-After', String(daily.retryAfter));
+    throw new HttpError(429, 'rate_limited', 'Too many checkouts today. Please try again later.');
+  }
   const result = await placeOrder({ ...body, customerId: currentUser(req).uid, idempotencyKey });
   res.status(201).json(result);
 });
@@ -75,6 +84,10 @@ ordersRouter.get('/:id/track', async (req, res) => {
   const orderId = parse(uuid, req.params.id);
   // Throws 404 before any headers are sent when the order is not this customer's.
   let snapshot = await trackingSnapshot(orderId, user.uid);
+  // Each stream polls Postgres every few seconds, so the pool needs a ceiling on how many are open.
+  const release = acquireStream('track', user.uid, 5, 400);
+  if (!release) throw new HttpError(429, 'rate_limited', 'Too many tracking pages are open. Close one and try again.');
+  res.on('close', release);
 
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');

@@ -40,7 +40,7 @@ def make_model(settings: Settings) -> BaseChatModel:
 async def lifespan(app: FastAPI):
     settings = load_settings()
     app.state.settings = settings
-    app.state.catalog = CatalogClient(settings.api_url)
+    app.state.catalog = CatalogClient(settings.api_url, internal_token=settings.internal_token)
     app.state.model = make_model(settings)
     log.info("copilot ready model=%s api=%s", settings.model_id, settings.api_url)
     try:

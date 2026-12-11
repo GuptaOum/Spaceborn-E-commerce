@@ -11,7 +11,12 @@ import trimesh
 MESH_FORMATS = {".stl": "stl", ".obj": "obj", ".3mf": "3mf", ".step": "step", ".stp": "step", ".iges": "iges", ".igs": "iges"}
 MAX_FACES = 3_000_000
 MAX_3MF_ENTRIES = 64
-MAX_3MF_UNCOMPRESSED = 400 * 1024 * 1024
+# The XML parse and the built mesh take several times the raw XML size, inside a 2 GB task.
+MAX_3MF_UNCOMPRESSED = 128 * 1024 * 1024
+# trimesh copies an object's geometry once per build item or component that references it, so a few
+# kilobytes of references to one large object would multiply into gigabytes before MAX_FACES is checked.
+MAX_3MF_REFERENCES = 1000
+_3MF_REFERENCE_TAGS = (b"<item ", b"<component ", b"<item\t", b"<component\t", b"<item\n", b"<component\n")
 
 
 class UnsupportedFormat(Exception):
@@ -49,8 +54,10 @@ def _guard_3mf(data: bytes) -> None:
             if len(infos) > MAX_3MF_ENTRIES:
                 raise RejectedFile("3MF archive has too many entries")
             read = 0
+            references = 0
             for info in infos:
                 with z.open(info) as src:
+                    tail = b""
                     while True:
                         chunk = src.read(1024 * 1024)
                         if not chunk:
@@ -58,6 +65,13 @@ def _guard_3mf(data: bytes) -> None:
                         read += len(chunk)
                         if read > MAX_3MF_UNCOMPRESSED:
                             raise RejectedFile("3MF archive expands too much")
+                        # The carried tail lets a tag split across two chunks still count, once.
+                        window = tail + chunk
+                        references += sum(window.count(tag) for tag in _3MF_REFERENCE_TAGS)
+                        references -= sum(tail.count(tag) for tag in _3MF_REFERENCE_TAGS)
+                        if references > MAX_3MF_REFERENCES:
+                            raise RejectedFile("3MF repeats its objects too many times")
+                        tail = window[-16:]
     except zipfile.BadZipFile as err:
         raise RejectedFile("not a valid 3MF archive") from err
 

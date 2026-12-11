@@ -179,6 +179,9 @@ export function sanitizeFileName(raw: string) {
   return cleaned || 'design';
 }
 
+// Uploads not yet attached to a job, per customer per day. Each file is already capped at MAX_UPLOAD_MB.
+const UNATTACHED_BYTES_PER_DAY = 500 * 1024 * 1024;
+
 export async function saveUpload(ownerId: string, rawName: string, body: Buffer) {
   const fileName = sanitizeFileName(rawName);
   const ext = path.extname(fileName).toLowerCase();
@@ -186,6 +189,15 @@ export async function saveUpload(ownerId: string, rawName: string, body: Buffer)
     throw unprocessable('file_type', `Allowed file types: ${ALLOWED_EXTENSIONS.join(', ')}`);
   }
   if (body.length === 0) throw unprocessable('file_empty', 'The file is empty');
+  const [usage] = await ormFor(pool)
+    .select({ stored: sql<number>`coalesce(sum(${fabFiles.sizeBytes}), 0)::bigint`.mapWith(Number) })
+    .from(fabFiles)
+    .where(and(eq(fabFiles.ownerId, ownerId), isNull(fabFiles.jobId), sql`${fabFiles.createdAt} > now() - interval '1 day'`));
+  if ((usage?.stored ?? 0) + body.length > UNATTACHED_BYTES_PER_DAY) {
+    throw conflict('You have uploaded a lot of files today that are not on a job yet. Attach them to a job or try again tomorrow.', {
+      code: 'upload_quota',
+    });
+  }
 
   const key = `fab/${ownerId.replace(/[^\w-]/g, '_')}/${crypto.randomUUID()}${ext}`;
   await storage.put(key, body);

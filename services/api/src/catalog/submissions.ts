@@ -29,14 +29,31 @@ export function imageContentType(key: string) {
 
 /** Longest side after normalisation. Bedrock Titan rejects large phone photos ("exceeds max pixels"). */
 export const IMAGE_MAX_SIDE = 1280;
+const IMAGE_MAX_INPUT_PIXELS = 50_000_000;
+const DECODABLE_FORMATS = new Set(['jpeg', 'png', 'webp', 'gif']);
 
 /**
  * Decode, auto-rotate (EXIF), downscale and re-encode as JPEG. This also strips metadata and
  * guarantees the bytes really are an image, whatever the extension claimed.
  */
 export async function normaliseProductImage(body: Buffer): Promise<Buffer> {
+  // An 8 MB file can still decode to gigabytes (a tiny PNG of 50k x 50k pixels), so the header is
+  // checked before decoding and libvips is told to refuse anything larger.
+  let meta: sharp.Metadata;
   try {
-    return await sharp(body, { failOn: 'error', animated: false })
+    meta = await sharp(body).metadata();
+  } catch (err) {
+    logger.warn({ err }, 'product image header could not be read');
+    throw unprocessable('image_unreadable', 'That file is not a readable photo. Try a JPG or PNG.');
+  }
+  if (!meta.format || !DECODABLE_FORMATS.has(meta.format)) {
+    throw unprocessable('image_unreadable', 'That file is not a readable photo. Try a JPG or PNG.');
+  }
+  if (!meta.width || !meta.height || meta.width * meta.height > IMAGE_MAX_INPUT_PIXELS) {
+    throw unprocessable('image_too_large', 'That photo is too large. Use one under 50 megapixels.');
+  }
+  try {
+    return await sharp(body, { failOn: 'error', animated: false, limitInputPixels: IMAGE_MAX_INPUT_PIXELS })
       .rotate()
       .resize({ width: IMAGE_MAX_SIDE, height: IMAGE_MAX_SIDE, fit: 'inside', withoutEnlargement: true })
       .flatten({ background: '#ffffff' })

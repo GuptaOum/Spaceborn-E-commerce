@@ -5,6 +5,8 @@ export const INCLUDED_KM = 2;
 export const PLATFORM_FEE = 5;
 export const MAX_ITEMS_PER_LINE = 50;
 export const RESERVATION_MINUTES = 15;
+// Unpaid checkouts take stock off the shelf, so one account may hold only a few at a time.
+export const MAX_OPEN_CHECKOUTS = 3;
 
 const RIDER_KM_PER_MIN = 0.35;
 const HANDOFF_BUFFER_MIN = 3;

@@ -1,11 +1,12 @@
-import express, { Router, type Response } from 'express';
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { currentUser, requireAuth } from '../auth.js';
 import { pool } from '../db/pool.js';
-import { badRequest, notFound, parse } from '../errors.js';
+import { badRequest, HttpError, notFound, parse } from '../errors.js';
 import { distanceSql } from '../lib/geo.js';
+import { acquireStream } from '../lib/streamSlots.js';
 import { logger } from '../logger.js';
 import { markPaid } from '../orders/service.js';
 import { verifyPaymentSignature } from '../payments/signatures.js';
@@ -89,17 +90,51 @@ const uploadLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// express.raw holds each upload whole in memory, so the bytes being received at once are budgeted per
+// task (1 GB) and per customer, from the declared length, before any of the body is read.
+const UPLOAD_BYTES_IN_FLIGHT = 192 * 1024 * 1024;
+const UPLOADS_PER_USER = 2;
+let uploadBytesInFlight = 0;
+
+function reserveUploadMemory(req: Request, res: Response, next: NextFunction) {
+  const declared = Number(req.header('content-length'));
+  if (!Number.isSafeInteger(declared) || declared <= 0) {
+    throw new HttpError(411, 'length_required', 'Send the file with a Content-Length header');
+  }
+  if (declared > config.MAX_UPLOAD_MB * 1024 * 1024) throw new HttpError(413, 'too_large', `Files must be under ${config.MAX_UPLOAD_MB} MB`);
+  const release = acquireStream('upload', currentUser(req).uid, UPLOADS_PER_USER, Number.MAX_SAFE_INTEGER);
+  if (!release) throw new HttpError(429, 'rate_limited', 'Wait for your other uploads to finish');
+  if (uploadBytesInFlight + declared > UPLOAD_BYTES_IN_FLIGHT) {
+    release();
+    res.setHeader('Retry-After', '5');
+    throw new HttpError(503, 'busy', 'Uploads are busy right now. Please try again in a few seconds.');
+  }
+  uploadBytesInFlight += declared;
+  res.on('close', () => {
+    uploadBytesInFlight -= declared;
+    release();
+  });
+  next();
+}
+
 const jobs = Router();
 jobs.use(requireAuth);
 
 jobs.post(
   '/uploads',
   uploadLimiter,
+  reserveUploadMemory,
   express.raw({ type: 'application/octet-stream', limit: `${config.MAX_UPLOAD_MB}mb` }),
   async (req, res) => {
     const name = req.header('X-File-Name');
     if (!name || !Buffer.isBuffer(req.body)) throw badRequest('Send the file as application/octet-stream with an X-File-Name header');
-    const file = await saveUpload(currentUser(req).uid, decodeURIComponent(name), req.body);
+    let fileName: string;
+    try {
+      fileName = decodeURIComponent(name);
+    } catch {
+      throw badRequest('X-File-Name is not valid percent-encoding');
+    }
+    const file = await saveUpload(currentUser(req).uid, fileName, req.body);
     res.status(201).json({ file });
   },
 );

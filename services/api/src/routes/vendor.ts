@@ -18,6 +18,7 @@ import * as vendor from '../vendor/service.js';
 import { storeAlertChannel, type SellerAlert } from '../vendor/alerts.js';
 import { badRequest, conflict, forbidden, HttpError, notFound, parse, unprocessable } from '../errors.js';
 import { consume } from '../lib/rateLimit.js';
+import { acquireStream } from '../lib/streamSlots.js';
 import { listStoreOrders, requestHandoverOtp, transitionOrder } from '../orders/service.js';
 import { recordRiderPosition } from '../orders/tracking.js';
 import { ORDER_STATUSES } from '../orders/status.js';
@@ -217,15 +218,33 @@ const imageLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Each upload is buffered and then decoded by libvips on the shared API task, so only a few run at once.
+function imageSlot(req: Request, res: Response, next: NextFunction) {
+  const release = acquireStream('product-image', storeId(req), 2, 8);
+  if (!release) {
+    res.setHeader('Retry-After', '5');
+    throw new HttpError(503, 'busy', 'Photo uploads are busy right now. Please try again in a few seconds.');
+  }
+  res.on('close', release);
+  next();
+}
+
 vendorRouter.post(
   '/product-images',
   requireApprovedStore,
   imageLimiter,
+  imageSlot,
   express.raw({ type: 'application/octet-stream', limit: `${config.PRODUCT_IMAGE_MAX_MB}mb` }),
   async (req, res) => {
     const name = req.header('X-File-Name');
     if (!name || !Buffer.isBuffer(req.body)) throw badRequest('Send the photo as application/octet-stream with an X-File-Name header');
-    res.status(201).json(await saveProductImage(storeId(req), decodeURIComponent(name), req.body));
+    let fileName: string;
+    try {
+      fileName = decodeURIComponent(name);
+    } catch {
+      throw badRequest('X-File-Name is not valid percent-encoding');
+    }
+    res.status(201).json(await saveProductImage(storeId(req), fileName, req.body));
   },
 );
 
@@ -397,6 +416,9 @@ const ALERT_PING_MS = 15_000;
 const ALERT_MAX_MS = 30 * 60_000;
 
 vendorRouter.get('/alerts', requireApprovedStore, async (req, res) => {
+  const release = acquireStream('alerts', storeId(req), 10, 1000);
+  if (!release) throw new HttpError(429, 'rate_limited', 'Too many live alert connections are open. Close a tab and try again.');
+  res.on('close', release);
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');

@@ -17,8 +17,36 @@ import { etaMinutes, MAX_ITEMS_PER_LINE } from '../orders/pricing.js';
 import { latitude, longitude, pagination, uuid } from './schemas.js';
 import { productViewEvent, trendingNear } from '../catalog/trending.js';
 import { publishInBackground, TOPICS } from '../streams/kafka.js';
+import { clientKey, isInternalCall, limitRequests } from '../lib/guestLimit.js';
+import { consume } from '../lib/rateLimit.js';
+import { logger } from '../logger.js';
 
 export const catalogRouter = Router();
+
+// Anonymous routes that cost real work per request: a search embeds the query with Bedrock and ranks
+// all nearby inventory; browse, product and cart-preview reads each run several nearby queries.
+const isSearch = (req: { query: Record<string, unknown> }) => Boolean(req.query.q) || req.query.maxPrice !== undefined;
+const searchLimit = limitRequests(
+  [
+    { name: 'search1m', seconds: 60, max: 30 },
+    { name: 'search1h', seconds: 3600, max: 300 },
+  ],
+  isSearch,
+);
+const readLimit = limitRequests([{ name: 'catalog1m', seconds: 60, max: 120 }]);
+
+// One trending signal per viewer and product every 10 minutes, and at most 60 per viewer an hour, so
+// reloading a page (or scripting it) neither floods Kafka nor pads the trending privacy threshold.
+async function recordView(req: Parameters<typeof clientKey>[0], productId: string, lat: number, lng: number) {
+  if (!isInternalCall(req)) {
+    const viewer = clientKey(req);
+    const repeat = await consume(`${viewer}:${productId}`, [{ name: 'pview', seconds: 600, max: 1 }]);
+    if (!repeat.allowed) return;
+    const budget = await consume(viewer, [{ name: 'pviews1h', seconds: 3600, max: 60 }]);
+    if (!budget.allowed) return;
+  }
+  publishInBackground(TOPICS.activity, productViewEvent(productId, lat, lng));
+}
 
 catalogRouter.get('/categories', async (_req, res) => {
   const key = `categories:${await catalogGeneration()}`;
@@ -54,7 +82,7 @@ catalogRouter.get('/storefront', async (_req, res) => {
   res.json(body);
 });
 
-catalogRouter.get('/catalog/products', async (req, res) => {
+catalogRouter.get('/catalog/products', readLimit, searchLimit, async (req, res) => {
   const q = parse(
     pagination.extend({
       lat: latitude,
@@ -119,14 +147,14 @@ catalogRouter.get('/catalog/products/:productId/image', async (req, res) => {
   pipeImage(res, { key: product.imageKey, stream: await storage.get(product.imageKey) }, 'public');
 });
 
-catalogRouter.get('/catalog/products/:productId', async (req, res) => {
+catalogRouter.get('/catalog/products/:productId', readLimit, async (req, res) => {
   const productId = parse(uuid, req.params.productId);
   const q = parse(z.object({ lat: latitude, lng: longitude }), req.query);
   const product = await nearbyProduct(pool, q.lat, q.lng, productId);
   if (!product) throw notFound('This product is not available near you');
   // One anonymous "viewed here" signal for Trending near you: the product and a ~11 km area, no
   // user. Sent after the response path, and dropped rather than slowing the page if Kafka is down.
-  publishInBackground(TOPICS.activity, productViewEvent(productId, q.lat, q.lng));
+  recordView(req, productId, q.lat, q.lng).catch((err) => logger.warn({ err }, 'product view not recorded'));
   // Anonymous per-shop offers: price, stock and ETA only, so the page can explain a spill-over
   // price without ever naming the shop.
   const offers = await pool.query(
@@ -265,7 +293,7 @@ catalogRouter.post('/catalog/products/:productId/reviews', requireAuth, async (r
   res.json({ success: true, orderNumber: delivered.orderNumber });
 });
 // Cart preview: which store would fulfil these items from this location, and what it costs.
-catalogRouter.post('/catalog/resolve', async (req, res) => {
+catalogRouter.post('/catalog/resolve', readLimit, async (req, res) => {
   const body = parse(
     z.object({
       lat: latitude,

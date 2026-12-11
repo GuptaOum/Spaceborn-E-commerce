@@ -10,12 +10,17 @@ class NotSignedIn(Exception):
 
 
 class CatalogClient:
-    def __init__(self, base_url: str, http: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, base_url: str, http: httpx.AsyncClient | None = None, internal_token: str | None = None) -> None:
+        headers = {"User-Agent": "spaceborn-copilot"}
+        # Lets the API skip its per-IP guest limits: every copilot call shares the task's one address,
+        # and the chat turns that cause them are already limited per customer.
+        if internal_token:
+            headers["X-Internal-Token"] = internal_token
         self._http = http or httpx.AsyncClient(
             base_url=base_url,
             timeout=httpx.Timeout(6.0, connect=2.0),
             limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
-            headers={"User-Agent": "spaceborn-copilot"},
+            headers=headers,
         )
 
     async def aclose(self) -> None:

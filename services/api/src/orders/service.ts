@@ -13,7 +13,7 @@ import { enqueue } from '../outbox.js';
 import { markFabPaid } from '../fabrication/service.js';
 import { createProviderOrder } from '../payments/razorpay.js';
 import { allocateNearest, availabilityNearby, classifyShortfall, rankStores, type StoreSlice } from './fulfilment.js';
-import { deliveryFee, etaMinutes, MAX_ITEMS_PER_LINE, PLATFORM_FEE, RESERVATION_MINUTES, toPaise } from './pricing.js';
+import { deliveryFee, etaMinutes, MAX_ITEMS_PER_LINE, MAX_OPEN_CHECKOUTS, PLATFORM_FEE, RESERVATION_MINUTES, toPaise } from './pricing.js';
 import { canTransition, HOLDS_STOCK, PAID_STATUSES, type Actor, type OrderStatus } from './status.js';
 import { publishTracking } from './tracking.js';
 
@@ -390,6 +390,16 @@ export async function placeOrder(input: PlaceOrderInput) {
   let checkoutId: string | null = null;
   try {
     ({ orderId, grandTotal, checkoutId } = await withTransaction(async (c) => {
+      // Serialise one customer's placements so the open-checkout count below cannot be raced.
+      await c.query(`select pg_advisory_xact_lock(hashtext('checkout'), hashtext($1))`, [input.customerId]);
+      const open = await c.query<{ n: number }>(
+        `select count(distinct coalesce(checkout_id, id))::int as n from orders
+          where customer_id = $1 and status = 'pending_payment' and reserved_until > now()`,
+        [input.customerId],
+      );
+      if (open.rows[0]!.n >= MAX_OPEN_CHECKOUTS) {
+        throw conflict('Finish paying for or cancel an open checkout before starting another.', { code: 'too_many_open_checkouts' });
+      }
       // Always fill from the nearest shops first, even when one farther shop could cover the
       // whole cart. The customer bought the pooled stock; leftover units at a closer shop sell.
       // A savepoint lets a lost race (stock sold, shop went offline, price changed) roll back and
