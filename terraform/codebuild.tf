@@ -25,10 +25,13 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "build" {
 
 resource "aws_s3_bucket_lifecycle_configuration" "build" {
   bucket = aws_s3_bucket.build.id
+  # Sources only (src.zip, src-test.zip, ...): image signatures under signatures/ are kept.
   rule {
     id     = "expire-old-sources"
     status = "Enabled"
-    filter {}
+    filter {
+      prefix = "src"
+    }
     noncurrent_version_expiration {
       noncurrent_days = 7
     }
@@ -36,6 +39,22 @@ resource "aws_s3_bucket_lifecycle_configuration" "build" {
       days = 30
     }
   }
+}
+
+# Image signing. The image build signs "spaceborn/<repo>@<digest>" of every image it pushes with this
+# key and stores the signature in the build bucket; ops/spaceborn.sh verifies it before re-tagging an
+# earlier image for a new release. Only the image-build role may sign, so an image pushed any other
+# way is never reused. The private key never leaves KMS.
+resource "aws_kms_key" "image_signing" {
+  description              = "${local.name} container image signing"
+  customer_master_key_spec = "ECC_NIST_P256"
+  key_usage                = "SIGN_VERIFY"
+  deletion_window_in_days  = 7
+}
+
+resource "aws_kms_alias" "image_signing" {
+  name          = "alias/${local.name}-image-signing"
+  target_key_id = aws_kms_key.image_signing.key_id
 }
 
 resource "aws_cloudwatch_log_group" "build" {
@@ -87,6 +106,21 @@ data "aws_iam_policy_document" "codebuild" {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${aws_cloudwatch_log_group.build.arn}:*"]
   }
+  statement {
+    sid       = "SignImages"
+    actions   = ["kms:Sign"]
+    resources = [aws_kms_key.image_signing.arn]
+  }
+  statement {
+    sid       = "ReadPushedDigests"
+    actions   = ["ecr:DescribeImages"]
+    resources = [for repo in aws_ecr_repository.app : repo.arn]
+  }
+  statement {
+    sid       = "StoreSignatures"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.build.arn}/signatures/*"]
+  }
 }
 
 resource "aws_iam_role_policy" "codebuild" {
@@ -124,6 +158,14 @@ resource "aws_codebuild_project" "build" {
     environment_variable {
       name  = "IMAGE_TAG"
       value = "latest"
+    }
+    environment_variable {
+      name  = "SIGNING_KEY"
+      value = aws_kms_alias.image_signing.name
+    }
+    environment_variable {
+      name  = "BUILD_BUCKET"
+      value = aws_s3_bucket.build.bucket
     }
     # Public Firebase web config; it is inlined into the browser bundles at build time.
     environment_variable {

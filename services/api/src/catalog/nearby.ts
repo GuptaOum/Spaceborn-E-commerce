@@ -1,3 +1,4 @@
+import pg from 'pg';
 import type { Db } from '../db/pool.js';
 import { distanceSql } from '../lib/geo.js';
 import { LAT_WINDOW } from '../orders/fulfilment.js';
@@ -59,6 +60,45 @@ const BEST_OFFER_SELECT = bestOfferSelect();
 // The floor and top-N cap keep loosely related parts out when nothing really matches.
 const SEMANTIC_MIN = 0.25;
 const SEMANTIC_TOP = 12;
+
+// Two stages. The shortlist picks candidate products from the whole catalog through the indexes
+// (full text and trigram for keywords, HNSW for the vector), so its cost follows the catalog's index
+// size, not how much stock nearby shops hold. Only the shortlist is then joined to nearby stores and
+// scored. The caps are generous: a product cut from the shortlist would also rank far below the
+// results a shopper sees.
+const KEYWORD_SHORTLIST = 1000;
+const VECTOR_SHORTLIST = 200;
+const SHORTLIST_CTE = `
+  shortlist as (
+    (select p.id from products p
+      where p.is_active
+        and (p.search_tsv @@ plainto_tsquery('english', $4::text) or p.name ilike $5 or p.sku ilike $5
+             or p.brand ilike $5 or p.description ilike $5)
+      limit ${KEYWORD_SHORTLIST})
+    union
+    (select p.id from products p
+      where $8::vector is not null and p.is_active and p.embedding_model = $9::text and p.text_embedding is not null
+      order by p.text_embedding <=> $8::vector
+      limit ${VECTOR_SHORTLIST})
+  )`;
+
+/** Runs a search; with a query vector, HNSW is asked for the whole vector shortlist, not its default 40. */
+async function runSearch(db: Db, sql: string, params: unknown[], withVector: boolean) {
+  if (!withVector || !(db instanceof pg.Pool)) return db.query(sql, params);
+  const c = await db.connect();
+  try {
+    await c.query('begin');
+    await c.query(`set local hnsw.ef_search = ${VECTOR_SHORTLIST}`);
+    const result = await c.query(sql, params);
+    await c.query('commit');
+    return result;
+  } catch (err) {
+    await c.query('rollback').catch(() => undefined);
+    throw err;
+  } finally {
+    c.release();
+  }
+}
 const SEARCH_JOINS = `
     cross join lateral (
       select case when $8::vector is not null and p.embedding_model = $9::text and p.text_embedding is not null
@@ -105,10 +145,12 @@ export async function searchNearby(db: Db, s: NearbySearch) {
   const rawQuery = s.query?.trim() || null;
   const searchLike = rawQuery ? `%${escapeLike(rawQuery)}%` : null;
   const queryVector = rawQuery ? await embedQuery(rawQuery) : null;
-  const { rows } = await db.query(
-    `with ${NEARBY_CTE},
+  const { rows } = await runSearch(
+    db,
+    `with ${NEARBY_CTE},${SHORTLIST_CTE},
      best as (
        ${bestOfferSelect({ columns: SEARCH_COLUMNS, joins: SEARCH_JOINS })}
+         and ($4::text is null or p.id in (select id from shortlist))
          and ($3::text is null or p.category_id = $3)
          and ($10::numeric is null or i.price <= $10)
        order by p.id, (i.stock > 0) desc, n.km asc, i.price asc
@@ -122,6 +164,7 @@ export async function searchNearby(db: Db, s: NearbySearch) {
       limit $6 offset $7`,
     [s.lat, s.lng, s.category ?? null, rawQuery, searchLike, s.limit, s.offset ?? 0,
       queryVector ? toPgVector(queryVector.vector) : null, queryVector?.model ?? null, s.maxPrice ?? null],
+    Boolean(queryVector),
   );
   const products = rows.map((row) => {
     delete row.sem;

@@ -151,8 +151,29 @@ web_inputs_hash() {
   printf '%s\nNEXT_PUBLIC_VENDOR_HUB_URL\t%s\n' "$env" "$vendor_url" | sha256sum | cut -c1-12
 }
 
+# True when image $1:$2 carries a valid signature from the image build (buildspec.yml post_build):
+# the build bucket holds a KMS signature of "spaceborn/<repo>@<digest>" and KMS confirms it. An image
+# pushed any other way, or before signing existed, fails and is rebuilt instead of reused.
+verify_image() {
+  local repo="$1" tag="$2" digest dir valid
+  digest="$(aws_ ecr describe-images --repository-name "spaceborn/$repo" --image-ids "imageTag=$tag" \
+    --query 'imageDetails[0].imageDigest' --output text 2>/dev/null)" || return 1
+  [[ "$digest" == sha256:* ]] || return 1
+  dir="$(mktemp -d)"
+  printf 'spaceborn/%s@%s' "$repo" "$digest" >"$dir/message"
+  if aws_ s3 cp "s3://spaceborn-build-$(account_id)/signatures/$repo/${digest#sha256:}.sig" "$(native_path "$dir/signature")" \
+    --only-show-errors 2>/dev/null; then
+    valid="$(aws_ kms verify --key-id "alias/$CLUSTER-image-signing" --message-type RAW --signing-algorithm ECDSA_SHA_256 \
+      --message "fileb://$(native_path "$dir/message")" --signature "fileb://$(native_path "$dir/signature")" \
+      --query SignatureValid --output text 2>/dev/null || true)"
+  fi
+  rm -rf "$dir"
+  [[ "${valid:-}" == "True" ]]
+}
+
 # The newest git-<sha> image of a repository built from a commit whose files for that image are the
-# same as HEAD's, so it can be reused as is. With a third argument, only an image that also carries an
+# same as HEAD's and that carries the build's signature, so it can be reused as is. With a third
+# argument, only an image that also carries an
 # in-<hash>-<sha> tag for those build inputs qualifies (web images, see web_inputs_hash).
 reusable_tag() {
   local repo="$1" paths="$2" inputs="${3:-}" line t sha
@@ -164,8 +185,12 @@ reusable_tag() {
     git -C "$ROOT" cat-file -e "$sha^{commit}" 2>/dev/null || continue
     # shellcheck disable=SC2086
     if git -C "$ROOT" diff --quiet "$sha" HEAD -- $paths; then
-      echo "$t"
-      return
+      # Same files, but only an image this project's build signed is reused.
+      if verify_image "$repo" "$t"; then
+        echo "$t"
+        return
+      fi
+      warn "$repo:$t has no valid build signature; not reusing it." >&2
     fi
   done
 }

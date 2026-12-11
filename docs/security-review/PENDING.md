@@ -62,8 +62,9 @@ None of these has a demonstrated exploit. Grouped by area.
   once there is one other than the root user (see section 1).
 - Importing the app secret version stores its values in Terraform state; keep the state bucket tightly
   scoped.
-- Sign images at build time (for example AWS Signer or cosign) and verify the signature before
-  `reusable_tag` re-tags one. Today only the image-build role can push and tags are immutable.
+- Image signing needs the KMS key from `terraform/codebuild.tf` (about 1 USD a month). Until it is
+  applied, or for images built before signing, nothing verifies, so every deploy rebuilds all six
+  images. The ECS deploy itself does not check signatures; only re-tagging for reuse does.
 - The first deploy after the build-inputs change rebuilds the three web images once, since older
   images carry no `in-<hash>` tag yet.
 - Pinned versions need updating by hand: base image digests in the Dockerfiles, the CA bundle
@@ -73,8 +74,6 @@ None of these has a demonstrated exploit. Grouped by area.
 **API**
 - The next deploy must run the migrate task before the API task moves to `spaceborn_api`;
   `ops/spaceborn.sh deploy` already does (migrate first, then the services).
-- Search ranks every nearby listing in one query; rank in two stages (keyword and vector shortlist,
-  then full scoring) so cost no longer grows with inventory size. Query embeddings are now cached.
 - Handover codes stay in plaintext on purpose: the customer's order page shows the code to read out
   to the rider. They are 4 digits, expire, are customer-only under row-level security and lock after
   a few wrong tries. Hashing them would need the code sent by SMS or email instead.

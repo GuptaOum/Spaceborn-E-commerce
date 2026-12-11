@@ -219,3 +219,18 @@ From PENDING.md section 5, API:
   Verified with a no-push CodeBuild build of the API and CAD worker images.
 - CodeBuild: 22 files, 204 tests passing. `terraform fmt` and `validate` pass for both stacks.
 
+## fix: two-stage search and signed images
+
+- **Two-stage search.** A shortlist of candidate products is taken from the whole catalog through
+  the indexes: full text and trigram for keywords (up to 1000), HNSW for the query vector (up to
+  200, with `hnsw.ef_search` raised for that query). Only the shortlist is joined to nearby stores
+  and scored, so cost follows the catalog index, not the stock nearby shops hold
+  (`src/catalog/nearby.ts`). Covered by the existing hybrid, keyword and browse search tests.
+- **Signed images.** A KMS key (ECC P-256, sign and verify only) signs `spaceborn/<repo>@<digest>`
+  of every image the image build pushes; the signature is kept in the build bucket under
+  `signatures/`, which the source lifecycle no longer expires. Only the image-build role may sign.
+  `reusable_tag` re-tags an earlier image only when KMS confirms its signature (`verify_image` in
+  `ops/spaceborn.sh`); otherwise it warns and rebuilds. Checked: an existing unsigned image is
+  refused. Not checked: a signed build, since the key is created on the next apply.
+- CodeBuild: 22 files, 204 tests passing. `terraform fmt` and `validate` pass.
+
