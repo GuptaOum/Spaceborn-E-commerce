@@ -69,9 +69,9 @@ resource "aws_security_group" "kafka" {
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "Kafka clients (TLS)"
-    from_port       = 9094
-    to_port         = 9094
+    description     = "Kafka clients (TLS, IAM sign-in)"
+    from_port       = 9098
+    to_port         = 9098
     protocol        = "tcp"
     security_groups = [aws_security_group.api.id, aws_security_group.worker.id]
   }
@@ -131,6 +131,39 @@ resource "aws_iam_role_policy" "backend_ai_memory" {
   name   = "ai-memory"
   role   = aws_iam_role.backend_task.id
   policy = data.aws_iam_policy_document.backend_ai_memory.json
+}
+
+# MSK signs clients in with IAM (terraform/kafka), and these are the only Kafka permissions anything
+# has: the backend's own topics and consumer groups on this stack's cluster.
+locals {
+  msk_arn_scope = "arn:aws:kafka:${var.aws_region}:${data.aws_caller_identity.current.account_id}"
+  msk_cluster   = "${local.name}-kafka"
+}
+
+data "aws_iam_policy_document" "backend_kafka" {
+  statement {
+    actions   = ["kafka-cluster:Connect", "kafka-cluster:DescribeCluster", "kafka-cluster:WriteDataIdempotently"]
+    resources = ["${local.msk_arn_scope}:cluster/${local.msk_cluster}/*"]
+  }
+  statement {
+    actions = [
+      "kafka-cluster:CreateTopic",
+      "kafka-cluster:DescribeTopic",
+      "kafka-cluster:ReadData",
+      "kafka-cluster:WriteData",
+    ]
+    resources = ["${local.msk_arn_scope}:topic/${local.msk_cluster}/*/spaceborn.*"]
+  }
+  statement {
+    actions   = ["kafka-cluster:AlterGroup", "kafka-cluster:DescribeGroup"]
+    resources = ["${local.msk_arn_scope}:group/${local.msk_cluster}/*/spaceborn-*"]
+  }
+}
+
+resource "aws_iam_role_policy" "backend_kafka" {
+  name   = "kafka"
+  role   = aws_iam_role.backend_task.id
+  policy = data.aws_iam_policy_document.backend_kafka.json
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -249,7 +282,6 @@ locals {
 
   cad_worker_environment = [
     { name = "AWS_REGION", value = var.aws_region },
-    { name = "REDIS_URL", value = "rediss://${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379?ssl_cert_reqs=required" },
     { name = "CELERY_CAD_QUEUE", value = "cad" },
     { name = "UPLOADS_BUCKET", value = aws_s3_bucket.uploads.bucket },
     { name = "DB_HOST", value = aws_db_instance.main.address },
@@ -260,8 +292,9 @@ locals {
   ]
 
   cad_worker_secrets = [
-    { name = "DB_USER", valueFrom = "${local.db_secret_arn}:username::" },
-    { name = "DB_PASSWORD", valueFrom = "${local.db_secret_arn}:password::" },
+    { name = "REDIS_URL", valueFrom = "${aws_secretsmanager_secret.redis.arn}:celery_url::" },
+    { name = "DB_USER", valueFrom = "${aws_secretsmanager_secret.db_login["cad"].arn}:username::" },
+    { name = "DB_PASSWORD", valueFrom = "${aws_secretsmanager_secret.db_login["cad"].arn}:password::" },
   ]
 
   streams_backend_environment = [
@@ -272,6 +305,7 @@ locals {
     { name = "AI_MEMORY_TABLE", value = aws_dynamodb_table.ai_memory.name },
     { name = "KAFKA_BROKERS", value = local.kafka_bootstrap },
     { name = "KAFKA_SSL", value = "true" },
+    { name = "KAFKA_SASL", value = "aws-iam" },
     { name = "KAFKA_REPLICATION_FACTOR", value = "3" },
     { name = "KAFKA_TOPIC_PREFIX", value = "spaceborn" },
     { name = "CAD_ANALYSIS_ENABLED", value = "true" },

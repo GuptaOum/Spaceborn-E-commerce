@@ -80,10 +80,14 @@ adopt_ecr() {
 # recovery window (30 days for the app secret), so creating it again inside that window fails. The
 # pending secret is restored and imported instead, which also keeps the real values stored in it. The
 # app secret's version is imported too, or apply would write the REPLACE_ME placeholders over them;
-# the copilot token is regenerated on every up, so its version is simply written anew.
+# the copilot token, Redis token and database logins are regenerated on every up, so their versions
+# are simply written anew.
 KEPT_SECRETS=(
   'aws_secretsmanager_secret.app|aws_secretsmanager_secret_version.app|spaceborn-prod/app'
   'aws_secretsmanager_secret.copilot_token||spaceborn-prod/copilot-token'
+  'aws_secretsmanager_secret.redis||spaceborn-prod/redis'
+  'aws_secretsmanager_secret.db_login["app"]||spaceborn-prod/db-app'
+  'aws_secretsmanager_secret.db_login["cad"]||spaceborn-prod/db-cad'
 )
 
 adopt_secrets() {

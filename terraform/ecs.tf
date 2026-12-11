@@ -47,10 +47,11 @@ resource "aws_iam_role_policy_attachment" "execution_managed" {
 data "aws_iam_policy_document" "execution_secrets" {
   statement {
     actions = ["secretsmanager:GetSecretValue"]
-    resources = [
+    resources = concat([
       aws_secretsmanager_secret.app.arn,
+      aws_secretsmanager_secret.redis.arn,
       aws_db_instance.main.master_user_secret[0].secret_arn,
-    ]
+    ], [for s in aws_secretsmanager_secret.db_login : s.arn])
   }
 }
 
@@ -161,23 +162,37 @@ locals {
     { name = "MAIL_CONFIGURATION_SET", value = aws_sesv2_configuration_set.main.configuration_set_name },
     { name = "PUBLIC_ORIGIN", value = local.public_origin },
     { name = "VENDOR_ORIGIN", value = local.vendor_origin },
-    { name = "REDIS_URL", value = "rediss://${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379" },
   ], local.streams_backend_environment)
 
   # Migrations and seeds hold a session-level advisory lock, so they go straight to the instance.
-  migrate_environment = [for e in local.backend_environment :
+  migrate_environment = concat([for e in local.backend_environment :
     e.name == "DB_HOST" ? { name = "DB_HOST", value = aws_db_instance.main.address } :
     e.name == "DB_STATEMENT_TIMEOUT_MS" ? { name = "DB_STATEMENT_TIMEOUT_MS", value = "0" } : e
-  ]
+    ], [
+    { name = "DB_APP_USER", value = local.db_logins.app },
+    { name = "DB_CAD_USER", value = local.db_logins.cad },
+  ])
 
-  backend_secrets = concat([
-    { name = "DB_USER", valueFrom = "${local.db_secret_arn}:username::" },
-    { name = "DB_PASSWORD", valueFrom = "${local.db_secret_arn}:password::" },
+  backend_shared_secrets = concat([
+    { name = "REDIS_URL", valueFrom = "${aws_secretsmanager_secret.redis.arn}:url::" },
     { name = "FIREBASE_SERVICE_ACCOUNT_JSON", valueFrom = "${local.app_secret_arn}:FIREBASE_SERVICE_ACCOUNT_JSON::" },
     { name = "RAZORPAY_KEY_ID", valueFrom = "${local.app_secret_arn}:RAZORPAY_KEY_ID::" },
     { name = "RAZORPAY_KEY_SECRET", valueFrom = "${local.app_secret_arn}:RAZORPAY_KEY_SECRET::" },
     { name = "RAZORPAY_WEBHOOK_SECRET", valueFrom = "${local.app_secret_arn}:RAZORPAY_WEBHOOK_SECRET::" },
   ], local.streams_backend_secrets)
+
+  backend_secrets = concat([
+    { name = "DB_USER", valueFrom = "${aws_secretsmanager_secret.db_login["app"].arn}:username::" },
+    { name = "DB_PASSWORD", valueFrom = "${aws_secretsmanager_secret.db_login["app"].arn}:password::" },
+  ], local.backend_shared_secrets)
+
+  # The master login, plus the service passwords it sets on their roles after migrating.
+  migrate_secrets = concat([
+    { name = "DB_USER", valueFrom = "${local.db_secret_arn}:username::" },
+    { name = "DB_PASSWORD", valueFrom = "${local.db_secret_arn}:password::" },
+    { name = "DB_APP_PASSWORD", valueFrom = "${aws_secretsmanager_secret.db_login["app"].arn}:password::" },
+    { name = "DB_CAD_PASSWORD", valueFrom = "${aws_secretsmanager_secret.db_login["cad"].arn}:password::" },
+  ], local.backend_shared_secrets)
 
   web_environment = [
     { name = "NODE_ENV", value = "production" },
@@ -374,7 +389,7 @@ resource "aws_ecs_task_definition" "migrate" {
     essential   = true
     command     = ["node", "dist/db/migrate.js"]
     environment = local.migrate_environment
-    secrets     = local.backend_secrets
+    secrets     = local.migrate_secrets
     logConfiguration = {
       logDriver = "awslogs"
       options = {

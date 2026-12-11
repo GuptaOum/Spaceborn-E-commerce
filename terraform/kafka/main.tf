@@ -9,7 +9,8 @@
 #
 # Three brokers in three AZs. Every partition has three copies and a write is acknowledged only once
 # two of them have it (acks=all, min.insync.replicas=2), so losing a broker or an AZ loses no events.
-# Clients connect over TLS inside the VPC; the security group limits who can connect.
+# Clients connect over TLS inside the VPC and sign in with their IAM task role; the main stack's IAM
+# policy (backend_kafka in streams_ai.tf) says which topics and groups that role may use.
 
 terraform {
   required_version = ">= 1.6.0"
@@ -157,7 +158,10 @@ resource "aws_msk_cluster" "kafka" {
   }
 
   client_authentication {
-    unauthenticated = true
+    unauthenticated = false
+    sasl {
+      iam = true
+    }
   }
 
   logging_info {
@@ -183,8 +187,8 @@ resource "aws_msk_cluster" "kafka" {
   }
 }
 
-output "bootstrap_brokers_tls" {
-  value = aws_msk_cluster.kafka.bootstrap_brokers_tls
+output "bootstrap_brokers_sasl_iam" {
+  value = aws_msk_cluster.kafka.bootstrap_brokers_sasl_iam
 }
 
 output "cluster_name" {

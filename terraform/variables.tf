@@ -226,7 +226,7 @@ variable "alert_email" {
 
 variable "kafka_bootstrap" {
   type        = string
-  description = "MSK TLS broker addresses from terraform/kafka. Empty until the cluster is ready: the site runs without Kafka, events wait in the outbox, consumers stay at zero. Set by ops/spaceborn.sh kafka-attach."
+  description = "MSK IAM broker addresses (port 9098) from terraform/kafka. Empty until the cluster is ready: the site runs without Kafka, events wait in the outbox, consumers stay at zero. Set by ops/spaceborn.sh kafka-attach."
   default     = ""
 }
 

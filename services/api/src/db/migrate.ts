@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureServiceLogins } from './logins.js';
 import { pool } from './pool.js';
 import { logger } from '../logger.js';
 
@@ -37,6 +38,7 @@ export async function migrate() {
       }
     }
     logger.info('migrations up to date');
+    await ensureServiceLogins(client);
   } finally {
     await client.query('select pg_advisory_unlock($1)', [LOCK_ID]).catch(() => {});
     client.release();

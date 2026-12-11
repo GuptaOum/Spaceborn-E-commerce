@@ -68,8 +68,11 @@ const schema = z.object({
   // Comma-separated brokers inside the VPC. Unset: nothing is streamed and the outbox relay stays idle.
   KAFKA_BROKERS: z.string().optional().transform(unset),
   KAFKA_TOPIC_PREFIX: z.string().regex(/^[a-z0-9._-]+$/).default('spaceborn'),
-  // Amazon MSK accepts clients over TLS (port 9094); the local docker-compose broker is plaintext.
+  // Amazon MSK accepts clients over TLS; the local docker-compose broker is plaintext.
   KAFKA_SSL: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  // aws-iam: sign in to MSK with the task role (port 9098), so only roles the IAM policy names can
+  // read or write topics. none: the local broker, which has no authentication.
+  KAFKA_SASL: z.enum(['none', 'aws-iam']).default('none'),
   // Copies of each partition when a topic is created: 3 on MSK, 1 on a single local broker.
   KAFKA_REPLICATION_FACTOR: z.coerce.number().int().min(1).max(5).default(1),
   // Which consumer groups this consumer process runs (src/streams/groups). The default is every group
@@ -115,6 +118,7 @@ function load() {
   if (env.MAIL_PROVIDER === 'ses' && !env.MAIL_FROM) throw new Error('MAIL_FROM is required when MAIL_PROVIDER=ses');
   if (env.CAD_ANALYSIS_ENABLED && !env.REDIS_URL) throw new Error('CAD_ANALYSIS_ENABLED needs REDIS_URL (the Celery broker)');
   if (env.COPILOT_URL && !env.COPILOT_TOKEN) throw new Error('COPILOT_URL needs COPILOT_TOKEN');
+  if (env.KAFKA_SASL === 'aws-iam' && !env.KAFKA_SSL) throw new Error('KAFKA_SASL=aws-iam needs KAFKA_SSL=true');
 
   return {
     ...env,

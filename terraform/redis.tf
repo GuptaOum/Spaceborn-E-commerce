@@ -48,5 +48,30 @@ resource "aws_elasticache_replication_group" "redis" {
   transit_encryption_enabled = true
   at_rest_encryption_enabled = true
 
+  # Clients must also present this token (AUTH). ROTATE adds it to a running group without
+  # recreating it; a later token change keeps the old one valid until clients have the new one.
+  auth_token                 = random_password.redis_auth.result
+  auth_token_update_strategy = "ROTATE"
+
   tags = { Name = "${local.name}-redis" }
+}
+
+resource "random_password" "redis_auth" {
+  length  = 64
+  special = false
+}
+
+# The tasks get whole URLs: ECS injects a secret as one variable and cannot splice it into one.
+resource "aws_secretsmanager_secret" "redis" {
+  name                    = "${local.name}/redis"
+  description             = "Redis URLs with the AUTH token"
+  recovery_window_in_days = var.environment == "prod" ? 7 : 0
+}
+
+resource "aws_secretsmanager_secret_version" "redis" {
+  secret_id = aws_secretsmanager_secret.redis.id
+  secret_string = jsonencode({
+    url        = "rediss://:${random_password.redis_auth.result}@${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379"
+    celery_url = "rediss://:${random_password.redis_auth.result}@${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379?ssl_cert_reqs=required"
+  })
 }

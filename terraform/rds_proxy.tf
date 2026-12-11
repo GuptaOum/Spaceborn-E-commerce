@@ -57,11 +57,12 @@ data "aws_iam_policy_document" "db_proxy_assume" {
   }
 }
 
-# The proxy signs in with the same RDS-managed secret the apps use; it can read only that secret.
+# The proxy accepts the app login (db_logins.tf) and the master login for the bastion, and reads
+# only those two secrets.
 data "aws_iam_policy_document" "db_proxy_secret" {
   statement {
     actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
-    resources = [local.db_secret_arn]
+    resources = [local.db_secret_arn, aws_secretsmanager_secret.db_login["app"].arn]
   }
   statement {
     actions   = ["kms:Decrypt"]
@@ -104,7 +105,13 @@ resource "aws_db_proxy" "main" {
     secret_arn  = local.db_secret_arn
   }
 
-  depends_on = [aws_iam_role_policy.db_proxy]
+  auth {
+    auth_scheme = "SECRETS"
+    iam_auth    = "DISABLED"
+    secret_arn  = aws_secretsmanager_secret.db_login["app"].arn
+  }
+
+  depends_on = [aws_iam_role_policy.db_proxy, aws_secretsmanager_secret_version.db_login]
 }
 
 resource "aws_db_proxy_default_target_group" "main" {

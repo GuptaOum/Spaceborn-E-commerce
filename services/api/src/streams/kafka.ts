@@ -1,4 +1,5 @@
-import { Kafka, logLevel, Partitioners, type Producer } from 'kafkajs';
+import { generateAuthToken } from 'aws-msk-iam-sasl-signer-js';
+import { Kafka, logLevel, Partitioners, type Producer, type SASLOptions } from 'kafkajs';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 
@@ -44,12 +45,22 @@ let connecting: Promise<Producer> | null = null;
 
 export const kafkaEnabled = () => Boolean(config.KAFKA_BROKERS);
 
+// MSK closes a connection when its token expires; kafkajs reconnects and asks for a fresh one here.
+const mskIam: SASLOptions = {
+  mechanism: 'oauthbearer',
+  oauthBearerProvider: async () => {
+    const { token } = await generateAuthToken({ region: config.AWS_REGION });
+    return { value: token };
+  },
+};
+
 export function kafkaClient(clientId: string): Kafka {
   if (!config.KAFKA_BROKERS) throw new Error('KAFKA_BROKERS is not set');
   return new Kafka({
     clientId,
     brokers: config.KAFKA_BROKERS.split(',').map((b) => b.trim()).filter(Boolean),
     ssl: config.KAFKA_SSL,
+    sasl: config.KAFKA_SASL === 'aws-iam' ? mskIam : undefined,
     connectionTimeout: 3000,
     requestTimeout: 10_000,
     retry: { retries: 3, initialRetryTime: 300 },

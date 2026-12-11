@@ -10,12 +10,12 @@
 #                      tracking and trending join when Kafka is ready (events wait in the outbox).
 #                      --demo: single-AZ database and Redis, one NAT gateway (cheaper, a bit faster).
 #                      --full: back to terraform.tfvars (Multi-AZ). Without a flag the last choice stays.
-#   kafka-attach       Create Kafka if it is missing, give the services its brokers, start the consumers.
+#   kafka-attach       Create or update Kafka, give the services its brokers, start the consumers.
 #   stop               Scale every ECS service to 0, stop RDS and the bastion. The VPC, NAT gateway,
 #                      load balancers, MSK and Redis keep running (and billing).
 #   start              Start RDS and the bastion, scale the services back up.
-#   deploy [tag]       Build the images whose code changed on CodeBuild (re-tag the rest), apply Terraform
-#                      with the new tag, run migrations, then roll the services. Tag defaults to git-<sha>.
+#   deploy [tag]       Build the images whose code changed on CodeBuild (re-tag the rest), run migrations
+#                      with the new tag, apply Terraform, then roll the services. Tag defaults to git-<sha>.
 #                      FULL_REBUILD=1 rebuilds all six (for example after changing the domain).
 #   migrate            Run database migrations only.
 #   seed               Load demo categories, products and three demo stores.
@@ -82,10 +82,10 @@ kf() { terraform -chdir="$KAFKA_DIR" "$@"; }
 kafka_init() {
   kf init -input=false -reconfigure -backend-config="bucket=$(state_bucket)" >/dev/null
 }
-# The live cluster's TLS brokers, or nothing when the Kafka stack is not up. Needs kafka_init.
+# The live cluster's IAM brokers, or nothing when the Kafka stack is not up. Needs kafka_init.
 kafka_brokers() {
   local brokers
-  brokers="$(kf output -raw bootstrap_brokers_tls 2>/dev/null || true)"
+  brokers="$(kf output -raw bootstrap_brokers_sasl_iam 2>/dev/null || true)"
   [[ "$brokers" == *"No outputs"* || "$brokers" == *"Warning"* ]] && brokers=""
   printf '%s' "$brokers"
 }
@@ -355,10 +355,11 @@ cmd_up() {
   if [[ -n "$BUILD_ID" ]]; then
     info "Waiting for the image build"
     wait_build "$BUILD_ID"
-    info "Restarting the services on the new images"
-    roll_services
   fi
+  # Migrate creates the services' database logins, so the services start again only after it.
   cmd_migrate
+  info "Restarting the services on the new images and database logins"
+  roll_services
   cmd_seed
   cmd_demo_orders ""
   echo
@@ -378,12 +379,10 @@ cmd_up() {
 cmd_kafka_attach() {
   local brokers
   kafka_init
-  brokers="$(kafka_brokers)"
-  if [[ -z "$brokers" ]]; then
-    info "Creating the Kafka cluster (MSK takes 20-30 minutes)"
-    kf apply -auto-approve -input=false -var "aws_account_id=$(account_id)"
-    brokers="$(kf output -raw bootstrap_brokers_tls)"
-  fi
+  # Also brings an existing cluster in line (for example IAM sign-in), not only a missing one.
+  info "Applying the Kafka stack (creating MSK takes 20-30 minutes; a cluster already up is quicker)"
+  kf apply -auto-approve -input=false -var "aws_account_id=$(account_id)"
+  brokers="$(kf output -raw bootstrap_brokers_sasl_iam)"
   info "Attaching Kafka: brokers into the task definitions, then one task for each consumer service"
   tf_init
   set_tfvar kafka_bootstrap "\"$brokers\""
@@ -505,13 +504,20 @@ cmd_deploy() {
   prepare_images "$tag"
   [[ -z "$BUILD_ID" ]] || wait_build "$BUILD_ID"
 
-  info "Pointing the task definitions at $tag"
   tf_init
   adopt_kept
   set_tfvar image_tag "\"$tag\""
-  tf apply -auto-approve -input=false
-
+  # New code may need new columns and the services' database logins must exist before a service
+  # uses them, so the migrate task (and the secrets and proxy logins it needs) goes first.
+  info "Migrating with $tag before the services move to it"
+  tf apply -auto-approve -input=false \
+    -target=aws_ecs_task_definition.migrate -target=aws_iam_role_policy.execution_secrets \
+    -target=aws_secretsmanager_secret_version.db_login -target=aws_secretsmanager_secret_version.redis \
+    -target=aws_db_proxy.main -target=aws_iam_role_policy.db_proxy
   one_off_task "Running migrations" "" node dist/db/migrate.js
+
+  info "Pointing the task definitions at $tag"
+  tf apply -auto-approve -input=false
 
   info "Rolling the services"
   roll_services
