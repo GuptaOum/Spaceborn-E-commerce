@@ -198,11 +198,12 @@ describe('vendor demand nearby', () => {
     ]);
     const { latitude, longitude } = blr.rows[0]!;
     await db.pool.query(
-      `insert into ai_demand_signals (query, area_lat, area_lng, area_label, misses, last_seen) values
-         ('lidar sensor', round($1::numeric, 2), round($2::numeric, 2), 'Koramangala', 4, now()),
-         ('nema 23 stepper', round($1::numeric, 2) + 0.03, round($2::numeric, 2), 'Indiranagar', 2, now() - interval '2 days'),
-         ('old thing', round($1::numeric, 2), round($2::numeric, 2) + 0.01, 'Koramangala', 9, now() - interval '40 days'),
-         ('far away', round($1::numeric, 2) + 5, round($2::numeric, 2), 'Elsewhere', 50, now())`,
+      `insert into ai_demand_signals (query, area_lat, area_lng, area_label, misses, requesters, last_seen) values
+         ('lidar sensor', round($1::numeric, 2), round($2::numeric, 2), 'Koramangala', 4, 3, now()),
+         ('nema 23 stepper', round($1::numeric, 2) + 0.03, round($2::numeric, 2), 'Indiranagar', 3, 3, now() - interval '2 days'),
+         ('two people only', round($1::numeric, 2), round($2::numeric, 2), 'Koramangala', 8, 2, now()),
+         ('old thing', round($1::numeric, 2), round($2::numeric, 2) + 0.01, 'Koramangala', 9, 9, now() - interval '40 days'),
+         ('far away', round($1::numeric, 2) + 5, round($2::numeric, 2), 'Elsewhere', 50, 50, now())`,
       [latitude, longitude],
     );
 
@@ -211,6 +212,7 @@ describe('vendor demand nearby', () => {
     expect(res.body.center).toEqual({ lat: latitude, lng: longitude });
     expect(res.body.radiusKm).toBeGreaterThanOrEqual(8);
     const queries = res.body.signals.map((s: { query: string }) => s.query);
+    // 'two people only' has the most misses but too few distinct people to show without singling one out.
     expect(queries).toEqual(['lidar sensor', 'nema 23 stepper']);
     expect(res.body.signals[0].distanceKm).toBeLessThan(2);
     expect(typeof res.body.signals[0].lastSeen).toBe('string');

@@ -357,7 +357,8 @@ describe('a customer who pays twice', () => {
     await pay('rc-twice', orderId);
     // Mock payments never double-capture; make this one look like Razorpay's.
     const { rows } = await db.pool.query<{ id: string; provider_order_id: string; amount_paise: number }>(
-      `update payments set provider = 'razorpay', provider_payment_id = 'pay_first' where order_id = $1
+      `update payments set provider = 'razorpay', provider_payment_id = 'pay_first'
+        where checkout_id = (select checkout_id from orders where id = $1)
         returning id, provider_order_id, amount_paise`,
       [orderId],
     );

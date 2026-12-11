@@ -220,9 +220,9 @@ describe('checkout without choosing a vendor', () => {
     await db.pool.query('update inventory set stock = 1 where store_id = $1 and product_id = $2', [secondKanpurStore, productA]);
     await db.pool.query('update inventory set stock = 5 where store_id = $1 and product_id = $2', [kanpurStore, productA]);
 
-    const order = () =>
-      call('kp-cust:customer', 'POST', '/v1/orders', { items: [{ productId: productA, quantity: 1 }], address }, idem());
-    const [one, two] = await Promise.all([order(), order()]);
+    const order = (customer: string) =>
+      call(`${customer}:customer`, 'POST', '/v1/orders', { items: [{ productId: productA, quantity: 1 }], address }, idem());
+    const [one, two] = await Promise.all([order('kp-race-1'), order('kp-race-2')]);
 
     // One takes the closer store's last unit; the other must not 409 but roll on to the next store.
     expect([one.status, two.status]).toEqual([201, 201]);
@@ -238,7 +238,7 @@ describe('checkout without choosing a vendor', () => {
     // Closer store stocks only A, seeded store now stocks only B, so neither covers the pair.
     await db.pool.query('update inventory set stock = 0 where store_id = $1 and product_id = $2', [kanpurStore, productA]);
 
-    const placed = await call('kp-cust:customer', 'POST', '/v1/orders', {
+    const placed = await call('kp-split:customer', 'POST', '/v1/orders', {
       items: [{ productId: productA, quantity: 1 }, { productId: productB, quantity: 1 }],
       address,
     }, idem());
@@ -251,6 +251,14 @@ describe('checkout without choosing a vendor', () => {
     expect(parts.rows.map((row) => row.store_id).sort()).toEqual([kanpurStore, secondKanpurStore].sort());
 
     await db.pool.query('update inventory set stock = 10 where store_id = $1 and product_id = $2', [kanpurStore, productA]);
+  });
+
+  it('holds stock for at most three unpaid checkouts per customer', async () => {
+    const order = () => call('kp-cap:customer', 'POST', '/v1/orders', { items: [{ productId: productA, quantity: 1 }], address }, idem());
+    for (let n = 0; n < 3; n++) expect((await order()).status).toBe(201);
+    const fourth = await order();
+    expect(fourth.status).toBe(409);
+    expect(fourth.body.error.details.code).toBe('too_many_open_checkouts');
   });
 });
 
