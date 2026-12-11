@@ -121,7 +121,8 @@ async function resolveUser(header: string | undefined): Promise<AuthUser | null>
   if (scheme !== 'Bearer') return null;
 
   try {
-    const token = await firebaseAuth.verifyIdToken(value);
+    // checkRevoked: a signed-out or disabled account stops working now, not when its token expires.
+    const token = await firebaseAuth.verifyIdToken(value, true);
     const emailLower = normalizeEmail(token.email);
     const emailVerified = token.email_verified === true;
 
@@ -137,7 +138,8 @@ async function resolveUser(header: string | undefined): Promise<AuthUser | null>
     }
 
     const [store] = await ormFor(pool).select({ id: stores.id }).from(stores).where(eq(stores.ownerId, token.uid)).limit(1);
-    const storeId = store?.id || (typeof token.storeId === 'string' ? token.storeId : null);
+    // Store authority comes from the database only; a storeId claim in the token is never trusted.
+    const storeId = store?.id ?? null;
 
     return {
       uid: token.uid,

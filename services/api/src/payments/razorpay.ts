@@ -14,6 +14,8 @@ export async function createProviderOrder(orderId: string, amountPaise: number) 
     amount: amountPaise,
     currency: 'INR',
     receipt: orderId,
+    // Capture as soon as the payment is authorised, so a paid order never sits authorised-only.
+    payment_capture: true,
     notes: { orderId },
   });
   return { providerOrderId: order.id };

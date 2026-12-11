@@ -21,6 +21,22 @@ const nextConfig = {
       { protocol: 'https', hostname: 'robocraze.com' },
     ],
   },
+  // Baseline headers: no other site may frame these pages (clickjacking), no <base> or plugin tricks.
+  // Scripts and connections are not restricted yet: Next's inline scripts, Firebase and Razorpay
+  // would need nonces or an allow-list first.
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'" },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
+    ];
+  },
   // In AWS the load balancer routes /v1 to the API before requests reach Next.
   async rewrites() {
     if (process.env.API_ORIGIN || process.env.NEXT_PUBLIC_API_URL || process.env.NODE_ENV !== 'production') {

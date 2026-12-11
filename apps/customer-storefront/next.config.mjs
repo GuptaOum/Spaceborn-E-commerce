@@ -15,7 +15,6 @@ const nextConfig = {
     remotePatterns: [
       { protocol: 'https', hostname: 'res.cloudinary.com' },
       { protocol: 'https', hostname: 'lh3.googleusercontent.com' },
-      { protocol: 'https', hostname: '**' },
       { protocol: 'https', hostname: 'upload.wikimedia.org' },
       { protocol: 'https', hostname: 'robu-prod-media.s3.ap-south-1.amazonaws.com' },
       { protocol: 'https', hostname: 'robu.in' },
@@ -23,6 +22,22 @@ const nextConfig = {
       { protocol: 'https', hostname: 'cdn.shopify.com' },
       { protocol: 'https', hostname: 'images.unsplash.com' },
     ],
+  },
+  // Baseline headers: no other site may frame these pages (clickjacking), no <base> or plugin tricks.
+  // Scripts and connections are not restricted yet: Next's inline scripts, Firebase and Razorpay
+  // would need nonces or an allow-list first.
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'" },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
+    ];
   },
   async rewrites() {
     if (process.env.API_ORIGIN || process.env.NEXT_PUBLIC_API_URL || process.env.NODE_ENV !== 'production') {

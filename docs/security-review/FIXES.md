@@ -74,3 +74,21 @@ Commits after the audited `050b08b` on `main`, oldest first. Numbers refer to [F
   definitions, `up` restarts the services after migrating, and `kafka-attach` also updates an
   existing cluster.
 - Python bytecode is ignored, and `bastion.tf` is formatted.
+
+## security: handoff next steps (revoked sessions, store claim, Razorpay, CORS, CSP, CI, compose)
+
+- `verifyIdToken` checks revocation, so a signed-out or disabled account stops working at once
+  instead of when its token expires. Store authority comes from the database only; the token
+  `storeId` claim is no longer used as a fallback.
+- Production startup fails when Razorpay keys are set without `RAZORPAY_WEBHOOK_SECRET`. Razorpay
+  orders are created with `payment_capture`, so a paid order is never left authorised-only.
+- CORS: an origin admitted only by `*` gets no `Access-Control-Allow-Credentials`; named origins
+  still do, and the response varies by `Origin`. Test: `services/api/test/cors.test.ts`.
+- The storefront, Seller Hub and admin panel send `frame-ancestors 'none'`, `base-uri 'self'`,
+  `object-src 'none'`, `X-Frame-Options: DENY`, `nosniff` and a referrer policy. The storefront's
+  `remotePatterns` wildcard is gone (no app uses `next/image` for arbitrary hosts).
+- GitHub Actions runs with a read-only token, and its actions are pinned to commit SHAs.
+- `docker-compose.yml` publishes Redis and Kafka on 127.0.0.1 only.
+- Not done: orders row-level security failing closed. It needs every system path marked first; the
+  plan is in [PENDING.md](PENDING.md).
+

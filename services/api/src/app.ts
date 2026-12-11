@@ -46,9 +46,11 @@ export function createApp() {
       const origin = req.headers.origin;
       if (origin && (origins.includes('*') || origins.includes(origin))) {
         res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Idempotency-Key,X-File-Name');
-        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        // Credentials only for origins named explicitly; a '*' list must never reflect them.
+        if (origins.includes(origin)) res.setHeader('Access-Control-Allow-Credentials', 'true');
       } else if (origins.includes('*')) {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');

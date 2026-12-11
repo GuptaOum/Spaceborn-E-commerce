@@ -111,6 +111,9 @@ function load() {
   if (isProd && !razorpayConfigured && !env.PAYMENTS_ALLOW_MOCK) {
     throw new Error('Razorpay credentials are required in production (or set PAYMENTS_ALLOW_MOCK=true on a non-prod stack)');
   }
+  if (isProd && razorpayConfigured && !env.RAZORPAY_WEBHOOK_SECRET) {
+    throw new Error('RAZORPAY_WEBHOOK_SECRET is required in production when Razorpay keys are set');
+  }
   if (isProd && env.DB_SSL !== 'require') throw new Error('DB_SSL must be "require" in production');
   if (isProd && !env.UPLOADS_BUCKET && !env.UPLOADS_ALLOW_LOCAL) {
     throw new Error('UPLOADS_BUCKET is required in production (or set UPLOADS_ALLOW_LOCAL=true for self-hosted disk storage)');

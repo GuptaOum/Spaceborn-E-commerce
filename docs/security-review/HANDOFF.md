@@ -53,7 +53,7 @@ covered, then this file for how to keep going.
 `ops/spaceborn.sh test` uploads the working tree: every tracked file and every untracked file that
 `.gitignore` does not exclude. Make sure no secret file sits there un-ignored before running it.
 
-The last full run passed: 20 test files, 184 tests.
+The last full run passed: 21 test files, 186 tests.
 
 ### Recreating only the CodeBuild project
 
@@ -84,18 +84,13 @@ state, `terraform import` them first so the plan does not try to recreate them.
 
 ## Suggested next steps
 
-Code-only items from [PENDING.md](PENDING.md), section 5, that need no AWS and have a clear fix, roughly
-in order of value:
+Code-only items from [PENDING.md](PENDING.md) that need no AWS. The first handoff list is done (see
+[FIXES.md](FIXES.md)), except row-level security failing closed. Roughly in order of value:
 
-1. Call `verifyIdToken` with `checkRevoked`, and remove the token `storeId` fallback in `auth.ts`.
-2. Fail API startup when the Razorpay webhook secret is missing, and pass `payment_capture` when
-   creating an order.
-3. Stop sending `Access-Control-Allow-Credentials` when `CORS_ORIGIN` is `*`.
-4. Add `frame-ancestors 'none'` and a baseline CSP to the three Next.js apps; drop the storefront's
-   `remotePatterns` wildcard.
-5. Make orders row-level security fail closed when a connection names no actor.
-6. GitHub Actions: `permissions: contents: read` and actions pinned to commit SHAs.
-7. Bind Redis and Kafka to `127.0.0.1` in `docker-compose.yml`.
+1. Orders row-level security fails closed: mark every system path first (plan in PENDING.md, section 5).
+2. The open items from the business-logic sweep (PENDING.md, section 6): the split-checkout lock order,
+   one outbox event per email recipient, the conditional embedding write, file-before-row deletion.
+3. A nonce-based `script-src` and an allow-listed `connect-src` for the three Next.js apps.
 
 Add or adjust a test for each code change and run the suite on CodeBuild before committing.
 

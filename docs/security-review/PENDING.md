@@ -63,17 +63,17 @@ None of these has a demonstrated exploit. Grouped by area.
 - Test and load-test builds reuse the image-build role, which can push to the production image
   repositories; give them a separate role. Pin the k6 download by checksum.
 - Verify an image's provenance before `reusable_tag` re-tags it.
-- GitHub Actions: set `permissions: contents: read` and pin actions to commit SHAs.
 - Pin Docker base images by digest and checksum the downloaded CA bundles.
 - Kafka topics: turn off producer auto-creation, set `retention.bytes`, add an MSK disk alarm.
-- `docker-compose.yml` publishes Redis and Kafka on all interfaces; bind them to 127.0.0.1.
 - Migrations are tracked by name only; add a checksum so edited migrations are noticed.
 
 **API**
 - Row-level security on orders treats a connection that names no actor as the system, with full
-  access. Consider failing closed.
-- `verifyIdToken` is called without `checkRevoked`, so a revoked session works for up to an hour.
-- Remove the token `storeId` fallback in `auth.ts`.
+  access. Failing closed is not a one-line change: the API, worker and consumer share one database
+  login, and webhooks, admin screens, the worker, the consumers and the seeds all rely on "no actor
+  means system". Plan: have every one of those paths set `app.role = 'system'` explicitly (one helper
+  in `src/db/actor.ts`), then make `app_role()` default to `'none'`, with the integration suite run
+  in between to find any path that was missed.
 - The role upsert in `syncUser` can race an admin approval.
 - `grant-admin.ts` writes a role that no longer grants anything; make it write `admin_members`.
 - `POST /v1/catalog/resolve` and product offers reveal per-shop stock, addresses and fine distances;
@@ -85,16 +85,13 @@ None of these has a demonstrated exploit. Grouped by area.
 - Dead-lettered rider pings keep precise GPS for 14 days.
 - Handover codes are stored in plaintext.
 - Razorpay:
-  - Pass `payment_capture` when creating an order.
   - Branch refunds on the payment's provider, not the stack's mode.
-  - Fail startup when the webhook secret is missing.
-- CORS: with `CORS_ORIGIN='*'`, stop sending `Allow-Credentials`.
 - Signed-in AI chat is limited only per user; add an IP or global daily window.
 - Vendor product submissions have no per-store rate limit and each one calls Bedrock twice.
 
 **Frontends**
-- Add `frame-ancestors 'none'` and a baseline CSP to the three Next.js apps.
-- Remove the `remotePatterns` wildcard from the storefront's Next.js config.
+- The CSP is a baseline (`frame-ancestors`, `base-uri`, `object-src`). Restricting `script-src` and
+  `connect-src` needs nonces for Next's inline scripts and an allow-list for Firebase and Razorpay.
 - Escape the demand-circle label in `GeoMap`, and every value in the packing slip.
 - Clear the saved profile, cart, wishlist and GST details on sign-out.
 - Add a test that pins `req.ip` under the documented proxy chains.
