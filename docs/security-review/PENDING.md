@@ -98,3 +98,47 @@ None of these has a demonstrated exploit. Grouped by area.
 - Escape the demand-circle label in `GeoMap`, and every value in the packing slip.
 - Clear the saved profile, cart, wishlist and GST details on sign-out.
 - Add a test that pins `req.ip` under the documented proxy chains.
+
+## 6. From the final business-logic sweep (December 2026)
+
+A second, business-logic sweep after the review. Its higher-priority items are fixed (commits
+`b0130c3` and `050b08b`, see [FIXES.md](FIXES.md)). These lower-priority ones are open. Each one has a
+code trace, but none was reproduced or independently confirmed.
+
+**Orders, payments and email**
+- Expiring reservations and `markPaid` can deadlock on a split checkout: `expireReservationsInTx`
+  locks sibling orders (`mates`) without `order by id`, while `markPaid` locks them in id order. Lock
+  each checkout's pending orders in one consistent order (`services/api/src/orders/service.ts`, around
+  the `mates` query).
+- `notifyOrderPlaced` emails the customer, then the seller, in one outbox event. If the seller email
+  fails, every retry (up to 8) sends the customer's confirmation again. Split it into one outbox event
+  per recipient (`services/api/src/notifications.ts`).
+
+**Background jobs**
+- The embedding sweep can overwrite a product edit made while Bedrock was answering with a vector of
+  the old text. Make the `update products set text_embedding ...` conditional on the text it embedded
+  (`services/api/src/catalog/search.ts`).
+- `removeOrphanFiles` deletes the database rows before the stored files. A failed storage delete then
+  leaks the file for good. Delete the file first, then the row (`services/api/src/fabrication/service.ts`).
+
+**Event streams**
+- Live-only groups judge age by Kafka's produce time, so an outbox backlog relayed late (Kafka down,
+  or attached after `up`) arrives as fresh "New order!" alerts. For domain events use the event's
+  `occurredAt` in `isTooOld` (`services/api/src/streams/runner.ts`).
+- Migration `020` copies the analytics inbox to the recommender group while the old consumer may
+  still be running, so purchases made during that one rollout can be counted twice. It only matters
+  when upgrading a stack that was live before `187ebdd`. Seed the inbox when the recommender group
+  starts instead.
+- Producers still auto-create topics (`allowAutoTopicCreation: true` in `streams/kafka.ts`), so a topic
+  first touched by a producer gets the broker defaults instead of `TOPIC_SPECS` (for example
+  rider-locations with 3 partitions and 7-day retention). Covered by the Kafka topics note in section 5.
+
+**Operations**
+- `reusable_tag` compares only git paths, so changing the Firebase web config or `domain_name`
+  (inlined into the Next.js builds) re-tags stale images. Until the build inputs are part of the
+  reuse key, run `FULL_REBUILD=1` after changing them.
+
+**Frontends**
+- Seller Hub's live pill is a polite live region. Screen readers announce "Connecting… / Live order
+  alerts" every 30 minutes, when the server recycles the stream. Announce only the switch to "off",
+  or keep the state "live" during a planned recycle (`apps/vendor-hub/src/components/LiveAlerts.tsx`).

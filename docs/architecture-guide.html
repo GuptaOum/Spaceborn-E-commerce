@@ -233,7 +233,9 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <div><h3>Row-level security</h3><p>Postgres itself filters orders and payments to the calling customer or store, using per-transaction settings. A missing <code>where</code> clause still leaks nothing.</p></div>
 <div><h3>Money</h3><p>Signed Razorpay webhooks, idempotency keys on checkout, and a refund ledger so retries never pay twice. In the current development stage checkout uses simulated payments; real Razorpay keys switch it off.</p></div>
 <div><h3>Regions</h3><p>A regional admin sees only their own cities' stores, products and orders.</p></div>
-<div><h3>Encryption everywhere</h3><p>TLS from the browser to the ALB, from the apps to Postgres (through RDS Proxy) and to Redis. The database, Redis, S3 and secrets are encrypted at rest.</p></div>
+<div><h3>Encryption everywhere</h3><p>TLS from the browser to the ALB, from the apps to Postgres (through RDS Proxy), to Redis and to Kafka. The database, Redis, S3 and secrets are encrypted at rest.</p></div>
+<div><h3>Every service signs in</h3><p>Kafka clients sign in with IAM and Redis needs an AUTH token, so being inside the network is not enough. Each service has its own Postgres login with only the grants it needs, so row-level security applies to it. ECS Exec is off; with CloudFront on, the load balancer serves the API only to requests carrying CloudFront&rsquo;s secret header.</p></div>
+<div><h3>Limits on public routes</h3><p>Guest search, product views, uploads, image decoding, unpaid checkouts and live streams all have per-client and per-task limits, so one caller cannot run up the Bedrock bill or exhaust memory and database connections.</p></div>
 <div><h3>Privacy in streams</h3><p>Only ids and status changes go to Kafka; handover codes and payment ids never leave the database.</p></div>
 </div>
 </section>
