@@ -44,7 +44,11 @@ async function loadOrder(orderId: string): Promise<OrderMailRow | null> {
 const itemLines = (o: OrderMailRow) => o.items.map((i) => `${i.quantity} × ${i.name} — ${inr(i.lineTotal)}`);
 const itemLinesHtml = (o: OrderMailRow) => itemLines(o).map(escapeHtml).join('<br>');
 
-export async function notifyOrderPlaced(orderId: string) {
+/** Runs a named step of the job; the worker passes one that skips steps already done (oncePerEvent). */
+export type Step = (name: string, fn: () => Promise<void>) => Promise<void>;
+const always: Step = (_name, fn) => fn();
+
+export async function notifyOrderPlaced(orderId: string, step: Step = always) {
   const o = await loadOrder(orderId);
   if (!o) return;
   const ordersUrl = `${config.PUBLIC_ORIGIN}/orders`;
@@ -56,8 +60,8 @@ export async function notifyOrderPlaced(orderId: string) {
       'When the delivery reaches you, we will send a 4-digit code to confirm the handover. Share it only once the parcel is in your hands.',
       `Items:<br>${itemLinesHtml(o)}`,
     ];
-    await sendMail({
-      to: o.customer_email,
+    await step('customer_email', () => sendMail({
+      to: o.customer_email!,
       template: 'order_placed_customer',
       subject: `Order #${o.order_number} confirmed`,
       text: [
@@ -70,7 +74,7 @@ export async function notifyOrderPlaced(orderId: string) {
         `Track: ${ordersUrl}`,
       ].join('\n'),
       html: renderHtml('Order confirmed', lines, { label: 'Track your order', href: ordersUrl }),
-    });
+    }));
   }
 
   if (o.vendor_email) {
@@ -80,13 +84,13 @@ export async function notifyOrderPlaced(orderId: string) {
       h`Deliver to: ${[a.fullName, a.line1, a.city, a.pincode].filter(Boolean).join(', ')}`,
       `Items:<br>${itemLinesHtml(o)}`,
     ];
-    await sendMail({
-      to: o.vendor_email,
+    await step('vendor_email', () => sendMail({
+      to: o.vendor_email!,
       template: 'order_placed_vendor',
       subject: `New order #${o.order_number} · ${inr(o.grand_total)}`,
       text: [`New paid order #${o.order_number} (${inr(o.grand_total)}).`, ...itemLines(o), `Open: ${config.VENDOR_ORIGIN}`].join('\n'),
       html: renderHtml('New order to pack', lines, { label: 'Open vendor hub', href: config.VENDOR_ORIGIN }),
-    });
+    }));
   }
 }
 

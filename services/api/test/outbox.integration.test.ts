@@ -21,6 +21,12 @@ beforeAll(async () => {
       processed_at     timestamptz,
       failed_at        timestamptz,
       created_at       timestamptz not null default now()
+    );
+    create table outbox_steps (
+      outbox_id  bigint not null references outbox(id) on delete cascade,
+      step       text not null,
+      done_at    timestamptz not null default now(),
+      primary key (outbox_id, step)
     )`);
 }, 120_000);
 
@@ -30,7 +36,28 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.pool.query('truncate outbox');
+  await db.pool.query('truncate outbox cascade');
+});
+
+describe('steps of one event', () => {
+  it('a retry repeats only the step that failed', async () => {
+    await outbox.enqueue(db.pool, 'order.placed', { orderId: 'o-steps' });
+    const id = Number((await db.pool.query<{ id: string }>('select id from outbox')).rows[0]!.id);
+    const sent: string[] = [];
+    let shopDown = true;
+    const run = async () => {
+      await outbox.oncePerEvent(db.pool, id, 'customer_email', async () => void sent.push('customer'));
+      await outbox.oncePerEvent(db.pool, id, 'vendor_email', async () => {
+        if (shopDown) throw new Error('mail server said no');
+        sent.push('vendor');
+      });
+    };
+    await expect(run()).rejects.toThrow('mail server said no');
+    shopDown = false;
+    await run();
+    await run();
+    expect(sent).toEqual(['customer', 'vendor']);
+  });
 });
 
 const add = async (n: number) => {

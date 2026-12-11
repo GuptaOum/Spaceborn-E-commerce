@@ -40,7 +40,6 @@ export function useLiveAlerts(onAlert: (alert: SellerAlert) => void): LiveState 
 
     (async () => {
       while (!abort.signal.aborted) {
-        setState((s) => (s === 'live' ? 'connecting' : s));
         let off = false;
         try {
           for await (const frame of streamServerEvents<SellerAlert & { reason?: string }>('/vendor/alerts', {}, abort.signal)) {
@@ -66,7 +65,9 @@ export function useLiveAlerts(onAlert: (alert: SellerAlert) => void): LiveState 
           await wait(OFF_RETRY_MS);
           continue;
         }
-        setState('connecting');
+        // The server recycles the stream every half hour. The first reconnect keeps the pill on "live",
+        // so neither the pill nor a screen reader flickers through "Connecting…" for a planned recycle.
+        if (attempt > 0) setState('connecting');
         await wait(RETRY_MS[Math.min(attempt++, RETRY_MS.length - 1)]!);
       }
     })();
@@ -80,14 +81,18 @@ export function LivePill({ state }: { state: LiveState }) {
   const label = state === 'live' ? 'Live order alerts' : state === 'connecting' ? 'Connecting…' : 'Live alerts off';
   const dot = state === 'live' ? 'bg-emerald-500' : state === 'connecting' ? 'bg-amber-400' : 'bg-slate-300';
   return (
-    <span
-      role="status"
-      aria-live="polite"
-      title={state === 'off' ? 'New orders still appear within 20 seconds.' : undefined}
-      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600"
-    >
-      <span className={`h-2 w-2 rounded-full ${dot} ${state === 'live' ? 'motion-safe:animate-pulse' : ''}`} />
-      {label}
-    </span>
+    <>
+      <span
+        title={state === 'off' ? 'New orders still appear within 20 seconds.' : undefined}
+        className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600"
+      >
+        <span className={`h-2 w-2 rounded-full ${dot} ${state === 'live' ? 'motion-safe:animate-pulse' : ''}`} />
+        {label}
+      </span>
+      {/* Screen readers hear only the change that matters: alerts going off. */}
+      <span role="status" aria-live="polite" className="sr-only">
+        {state === 'off' ? 'Live order alerts are off. New orders still appear within 20 seconds.' : ''}
+      </span>
+    </>
   );
 }

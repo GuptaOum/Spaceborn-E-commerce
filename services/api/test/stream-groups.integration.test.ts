@@ -196,3 +196,44 @@ describe('two workers', () => {
     expect(await exclusive.runExclusive(exclusive.LOCKS.relay, async () => 'third')).toBe('third');
   });
 });
+
+describe('recommender inbox seed', () => {
+  it('copies the analytics group’s applied order events once, when migration 026 asked for it', async () => {
+    const { seedInbox } = await import('../src/streams/groups/recommender.js');
+    await db.pool.query(
+      `insert into stream_inbox (consumer_group, event_id) values
+         ('spaceborn-analytics', 'seed-test.domain-events:0:1'), ('spaceborn-analytics', 'seed-test.searches:0:1')`,
+    );
+    expect(await seedInbox('spaceborn-recommender')).toBe(0);
+    await db.pool.query(`insert into stream_group_seeds values ('spaceborn-recommender', 'spaceborn-analytics')`);
+    expect(await seedInbox('spaceborn-recommender')).toBeGreaterThanOrEqual(1);
+    const copied = await db.pool.query(
+      `select event_id from stream_inbox where consumer_group = 'spaceborn-recommender' and event_id like 'seed-test.%'`,
+    );
+    expect(copied.rows).toEqual([{ event_id: 'seed-test.domain-events:0:1' }]);
+    expect((await db.pool.query('select 1 from stream_group_seeds')).rowCount).toBe(0);
+    expect(await seedInbox('spaceborn-recommender')).toBe(0);
+  });
+});
+
+describe('orphan uploads', () => {
+  it('deletes the stored file, then the row', async () => {
+    const { storage } = await import('../src/storage.js');
+    const { removeOrphanFiles } = await import('../src/fabrication/service.js');
+    const key = `orphan-test-${Date.now()}.stl`;
+    await storage.put(key, Buffer.from('solid x'));
+    await db.pool.query(
+      `insert into users (id, email, role) values ('orphan-owner', 'orphan@test.local', 'customer') on conflict do nothing`,
+    );
+    await db.pool.query(
+      `insert into fab_files (owner_id, file_name, storage_key, size_bytes, created_at)
+       values ('orphan-owner', 'x.stl', $1, 7, now() - interval '2 days')`,
+      [key],
+    );
+    expect(await removeOrphanFiles(24, 10)).toBeGreaterThanOrEqual(1);
+    expect((await db.pool.query('select 1 from fab_files where storage_key = $1', [key])).rowCount).toBe(0);
+    const { existsSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    expect(existsSync(join(process.env.UPLOAD_DIR!, key))).toBe(false);
+  });
+});

@@ -1,13 +1,9 @@
 -- Migration 020: Kafka consumer groups per job, and "Trending near you".
 
 -- The recommender used to run inside the analytics consumer group. It now has its own group, which
--- starts from the beginning of the retained history. Copying the analytics group's record of the
--- order events it already applied stops the new group from counting those purchases a second time.
-insert into stream_inbox (consumer_group, event_id, processed_at)
-select 'spaceborn-recommender', event_id, processed_at
-  from stream_inbox
- where consumer_group = 'spaceborn-analytics' and event_id like '%.domain-events:%'
-on conflict do nothing;
+-- starts from the beginning of the retained history. Its inbox is seeded from the analytics group's
+-- when the recommender group first starts, not here (migration 026, src/streams/groups/recommender.ts):
+-- the old consumer may still be applying purchases while this migration runs.
 
 -- Five-minute counts of product views and purchases per ~11 km area, kept by the trending consumer
 -- group and pruned after three hours. Counts and ids only: no user, no address.

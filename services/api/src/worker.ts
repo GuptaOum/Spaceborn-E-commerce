@@ -6,7 +6,7 @@ import { closeKafka, kafkaEnabled } from './streams/kafka.js';
 import { relayOutbox } from './streams/relay.js';
 import { pool } from './db/pool.js';
 import { LOCKS, runExclusive } from './lib/exclusive.js';
-import { drainOutbox, type OutboxRow } from './outbox.js';
+import { drainOutbox, oncePerEvent, type OutboxRow } from './outbox.js';
 import { logger } from './logger.js';
 import { expireQuotes, removeOrphanFiles } from './fabrication/service.js';
 import { notifyHandoverOtp, notifyJobStatus, notifyJobSubmitted, notifyOrderPlaced, notifyOrderStatus } from './notifications.js';
@@ -58,7 +58,7 @@ async function handle(row: OutboxRow) {
       await notifyJobStatus(row.payload.jobId as string, row.payload.to as string);
       return;
     case 'order.placed':
-      await notifyOrderPlaced(row.payload.orderId as string);
+      await notifyOrderPlaced(row.payload.orderId as string, (step, fn) => oncePerEvent(pool, row.id, step, fn));
       return;
     case 'order.status_changed':
       await notifyOrderStatus(row.payload.orderId as string, row.payload.to as OrderStatus);

@@ -128,3 +128,33 @@ Commits after the audited `050b08b` on `main`, oldest first. Numbers refer to [F
   login with no actor, and the API request login, see none of the four tables.
 - Result: CodeBuild, 21 files, 193 tests passing.
 
+## fix: the open items from the business-logic sweep
+
+All nine lower-priority items from PENDING.md section 6 (December 2026 sweep):
+
+- **Split-checkout deadlock.** `expireReservationsInTx` now locks every pending order of a due
+  checkout in one query, in id order, the order `markPaid` and customer cancels use
+  (`src/orders/service.ts`).
+- **Repeated customer email.** `order.placed` sends its customer and shop emails as separate steps;
+  a step that succeeded is recorded in `outbox_steps` (migration 026) and skipped on retry
+  (`oncePerEvent` in `src/outbox.ts`, `src/notifications.ts`, `src/worker.ts`). The stream still
+  carries one `order.placed` event, so the consumers are unchanged.
+- **Stale embeddings.** The embedding sweep writes a vector only if the product's name and
+  description are still the text it embedded (`src/catalog/search.ts`).
+- **Leaked orphan files.** `removeOrphanFiles` deletes the stored file first and the row after, one
+  locked row at a time; a failed storage delete keeps the row for the next sweep.
+- **Late events shown as fresh.** Live-only groups judge age by the event's `occurredAt` (or a
+  ping's `at`), not Kafka's produce time (`eventTime` in `src/streams/runner.ts`).
+- **Recommender double count on upgrade.** Migration 020 no longer copies the analytics inbox while
+  the old consumer may still run. Migration 026 marks an upgraded stack for a one-time seed, and the
+  recommender group copies the inbox when it first starts, after the old task has stopped.
+- **Topics with broker defaults.** The producer creates the topics from `TOPIC_SPECS` before it
+  connects and no longer auto-creates them (`src/streams/kafka.ts`).
+- **Stale web images reused.** `reusable_tag` reuses a web image only if it carries an
+  `in-<hash>-<sha>` tag matching the current `NEXT_PUBLIC_*` build values and vendor hub URL
+  (`ops/spaceborn.sh`).
+- **Screen-reader noise in Seller Hub.** The live pill stays "live" through the half-hourly stream
+  recycle, and only the switch to "off" is announced (`apps/vendor-hub/src/components/LiveAlerts.tsx`).
+- Tests: retry repeats only the failed email step (`outbox.integration`), event age
+  (`stream-groups.test`), the one-time inbox seed and orphan-file cleanup (`stream-groups.integration`).
+  CodeBuild: 21 files, 198 tests passing.

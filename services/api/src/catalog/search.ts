@@ -47,11 +47,13 @@ export async function backfillProductEmbeddings(db: Db = pool, limit = 25): Prom
       logger.warn({ model }, 'embedding model unavailable, product backfill paused');
       break;
     }
-    await db.query(`update products set text_embedding = $2::vector, embedding_model = $3 where id = $1`, [
-      row.id,
-      toPgVector(embedding.vector),
-      embedding.model,
-    ]);
+    // Only if the text is still what was embedded: an edit saved while the model was answering keeps
+    // its own (newer) vector, or none, and the next sweep embeds it.
+    await db.query(
+      `update products set text_embedding = $2::vector, embedding_model = $3
+        where id = $1 and name = $4 and description is not distinct from $5`,
+      [row.id, toPgVector(embedding.vector), embedding.model, row.name, row.description],
+    );
     done += 1;
   }
   return done;

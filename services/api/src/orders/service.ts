@@ -808,25 +808,24 @@ export async function requestHandoverOtp(orderId: string, actor: ActorContext): 
 
 async function expireReservationsInTx(batchSize = 50): Promise<number> {
   return asSystem(async (c) => {
-    const due = await c.query<{ id: string }>(
-      `select id from orders
-        where status = 'pending_payment' and reserved_until < now()
-        order by reserved_until
-        limit $1
-        for update skip locked`,
+    // Every pending order of a due checkout is locked in id order, the same order markPaid and
+    // cancelForCustomer use, so an expiry and a payment for one split checkout cannot deadlock.
+    // The status is checked again after each lock, so a row paid meanwhile is skipped.
+    const { rows } = await c.query<{ id: string }>(
+      `with due as (
+         select id, checkout_id from orders
+          where status = 'pending_payment' and reserved_until < now()
+          order by reserved_until
+          limit $1
+       )
+       select o.id from orders o
+        where o.status = 'pending_payment'
+          and (o.id in (select id from due)
+               or o.checkout_id in (select checkout_id from due where checkout_id is not null))
+        order by o.id
+        for update of o`,
       [batchSize],
     );
-    const mates = due.rows.length
-      ? await c.query<{ id: string }>(
-          `select id from orders
-            where status = 'pending_payment'
-              and checkout_id in (select checkout_id from orders where id = any($1::uuid[]) and checkout_id is not null)
-              and not (id = any($1::uuid[]))
-            for update`,
-          [due.rows.map((row) => row.id)],
-        )
-      : { rows: [] as { id: string }[] };
-    const rows = [...due.rows, ...mates.rows];
     for (const { id } of rows) {
       await releaseStock(c, id);
       await ormFor(c).update(orders).set({ status: 'expired', reservedUntil: null }).where(eq(orders.id, id));

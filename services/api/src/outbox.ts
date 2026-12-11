@@ -18,6 +18,18 @@ export async function enqueue(db: Db, topic: OutboxTopic, payload: Record<string
   await db.query('insert into outbox (topic, payload) values ($1, $2)', [topic, JSON.stringify(body)]);
 }
 
+/**
+ * Runs one side effect of an outbox event at most once across retries, so an event with several
+ * steps (an email to the customer, then one to the shop) does not repeat a step that already
+ * succeeded when a later one fails. A step that succeeds but cannot be recorded may run again.
+ */
+export async function oncePerEvent(db: Db, outboxId: number, step: string, fn: () => Promise<void>) {
+  const done = await db.query('select 1 from outbox_steps where outbox_id = $1 and step = $2', [outboxId, step]);
+  if (done.rowCount) return;
+  await fn();
+  await db.query('insert into outbox_steps (outbox_id, step) values ($1, $2) on conflict do nothing', [outboxId, step]);
+}
+
 export interface OutboxRow {
   id: number;
   topic: string;

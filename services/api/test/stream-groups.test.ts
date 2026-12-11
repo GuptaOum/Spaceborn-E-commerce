@@ -140,3 +140,24 @@ describe('rider pings', () => {
     expect(latest.find((p) => p.storeId === STORE)?.lat).toBe(1);
   });
 });
+
+describe('event age', () => {
+  const msg = (value: unknown, producedAt: number) => ({
+    value: Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)),
+    timestamp: String(producedAt),
+  });
+
+  it('judges a domain event by when it happened, not when the relay produced it', () => {
+    const happened = Date.parse('2026-12-01T10:00:00Z');
+    const relayedLate = happened + 60 * 60 * 1000;
+    const t = runner.eventTime(msg({ type: 'order.placed', occurredAt: new Date(happened).toISOString() }, relayedLate));
+    expect(t).toBe(happened);
+    expect(runner.isTooOld({ maxAgeMs: 10 * 60 * 1000 }, t, relayedLate)).toBe(true);
+  });
+
+  it('uses a ping’s own time, and the produce time when the value has none or is not JSON', () => {
+    expect(runner.eventTime(msg({ type: 'rider.position', at: '2026-12-01T10:00:00Z' }, 1))).toBe(Date.parse('2026-12-01T10:00:00Z'));
+    expect(runner.eventTime(msg({ type: 'product.viewed' }, 1234))).toBe(1234);
+    expect(runner.eventTime(msg('not json', 5678))).toBe(5678);
+  });
+});

@@ -580,16 +580,33 @@ export async function expireQuotes(batchSize = 50): Promise<number> {
   });
 }
 
+// The stored file goes first and the row after, one file at a time. A failed storage delete keeps
+// the row, so the next sweep tries again instead of losing track of the file. The row stays locked
+// meanwhile, so a job cannot claim the upload while its file is being deleted.
 export async function removeOrphanFiles(olderThanHours = 24, batchSize = 50): Promise<number> {
-  const { rows } = await pool.query<{ id: string; storage_key: string }>(
-    `delete from fab_files where id in (
-       select id from fab_files where job_id is null and created_at < now() - make_interval(hours => $1)
-        order by created_at limit $2)
-     returning id, storage_key`,
-    [olderThanHours, batchSize],
-  );
-  for (const row of rows) {
-    await storage.remove(row.storage_key).catch((err) => logger.warn({ err, key: row.storage_key }, 'orphan file delete failed'));
+  let removed = 0;
+  for (let n = 0; n < batchSize; n++) {
+    const outcome = await withTransaction(async (c) => {
+      const { rows } = await c.query<{ id: string; storage_key: string }>(
+        `select id, storage_key from fab_files
+          where job_id is null and created_at < now() - make_interval(hours => $1)
+          order by created_at limit 1
+          for update skip locked`,
+        [olderThanHours],
+      );
+      const row = rows[0];
+      if (!row) return 'none' as const;
+      try {
+        await storage.remove(row.storage_key);
+      } catch (err) {
+        logger.warn({ err, key: row.storage_key }, 'orphan file delete failed, will retry');
+        return 'failed' as const;
+      }
+      await c.query('delete from fab_files where id = $1', [row.id]);
+      return 'removed' as const;
+    });
+    if (outcome !== 'removed') break;
+    removed += 1;
   }
-  return rows.length;
+  return removed;
 }

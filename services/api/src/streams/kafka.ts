@@ -77,10 +77,12 @@ async function getProducer(): Promise<Producer> {
     const next = kafka.producer({
       idempotent: true,
       maxInFlightRequests: 1,
-      allowAutoTopicCreation: true,
+      allowAutoTopicCreation: false,
       createPartitioner: Partitioners.DefaultPartitioner,
     });
     try {
+      // Topics get their partitions and retention from TOPIC_SPECS, never the broker defaults.
+      await ensureTopics(kafka);
       await next.connect();
     } catch (err) {
       connecting = null;

@@ -121,12 +121,30 @@ image_exists() {
   aws_ ecr describe-images --repository-name "spaceborn/$1" --image-ids "imageTag=$2" >/dev/null 2>&1
 }
 
+is_web_image() {
+  case "$1" in storefront | vendor-hub | admin-panel) return 0 ;; *) return 1 ;; esac
+}
+
+# A short hash of what a Next.js image inlines besides its files: the NEXT_PUBLIC_* values the build
+# project passes (Firebase web config) and the vendor hub URL, which follows domain_name. Changing
+# any of them changes the hash, so an image built with the old values is not reused.
+web_inputs_hash() {
+  local vendor_url="$1" env
+  env="$(aws_ codebuild batch-get-projects --names "$BUILD_PROJECT" \
+    --query 'projects[0].environment.environmentVariables[?starts_with(name, `NEXT_PUBLIC_`)].[name, value]' \
+    --output text | sort)"
+  printf '%s\nNEXT_PUBLIC_VENDOR_HUB_URL\t%s\n' "$env" "$vendor_url" | sha256sum | cut -c1-12
+}
+
 # The newest git-<sha> image of a repository built from a commit whose files for that image are the
-# same as HEAD's, so it can be reused as is.
+# same as HEAD's, so it can be reused as is. With a third argument, only an image that also carries an
+# in-<hash>-<sha> tag for those build inputs qualifies (web images, see web_inputs_hash).
 reusable_tag() {
-  local repo="$1" paths="$2" t sha
-  for t in $(aws_ ecr describe-images --repository-name "spaceborn/$repo" \
-    --query 'sort_by(imageDetails,&imagePushedAt)[].imageTags[]' --output text 2>/dev/null | tr '\t' '\n' | grep '^git-' | tac); do
+  local repo="$1" paths="$2" inputs="${3:-}" line t sha
+  for line in $(aws_ ecr describe-images --repository-name "spaceborn/$repo" \
+    --query 'sort_by(imageDetails[?imageTags], &imagePushedAt)[].join(`,`, imageTags)' --output text 2>/dev/null | tr '\t' '\n' | tac); do
+    t="$(tr ',' '\n' <<<"$line" | grep -m1 '^git-')" || continue
+    [[ -z "$inputs" || ",$line," == *",in-$inputs-"* ]] || continue
     sha="${t#git-}"
     git -C "$ROOT" cat-file -e "$sha^{commit}" 2>/dev/null || continue
     # shellcheck disable=SC2086
@@ -135,6 +153,19 @@ reusable_tag() {
       return
     fi
   done
+}
+
+# Records the build inputs on web images tagged $tag, once they exist (see reusable_tag).
+INPUT_TAGS=""
+tag_build_inputs() {
+  local entry repo tag
+  for entry in $INPUT_TAGS; do
+    repo="${entry%%:*}"
+    tag="${entry#*:}"
+    image_exists "$repo" "$tag" || continue
+    image_exists "$repo" "in-$WEB_INPUTS-${tag#git-}" || retag_image "$repo" "$tag" "in-$WEB_INPUTS-${tag#git-}"
+  done
+  INPUT_TAGS=""
 }
 
 # Adds a tag to an existing image without pulling or pushing layers (seconds, not minutes).
@@ -160,18 +191,28 @@ vendor_hub_url() {
 # Gets every image to tag $1: already there, re-tagged from an unchanged earlier build, or built on
 # CodeBuild. Sets BUILD_ID to the started build (empty when nothing needs building); it does not wait.
 BUILD_ID=""
+WEB_INPUTS=""
 prepare_images() {
-  local tag="$1" entry repo dir from build="" zip build_bucket vendor_url
+  local tag="$1" entry repo dir from build="" zip build_bucket vendor_url inputs
   BUILD_ID=""
+  INPUT_TAGS=""
+  # The vendor hub URL is inlined into the storefront at build time.
+  vendor_url="$(vendor_hub_url)"
+  WEB_INPUTS="$(web_inputs_hash "$vendor_url")"
   for entry in $IMAGES; do
     repo="${entry%%:*}"
     dir="${entry#*:}"
+    inputs=""
+    if is_web_image "$repo"; then
+      inputs="$WEB_INPUTS"
+      INPUT_TAGS+="${INPUT_TAGS:+ }$repo:$tag"
+    fi
     if image_exists "$repo" "$tag"; then
       echo "  $repo: $tag already built"
       continue
     fi
     from=""
-    [[ "${FULL_REBUILD:-}" == 1 ]] || from="$(reusable_tag "$repo" "$(image_paths "$repo" "$dir")")"
+    [[ "${FULL_REBUILD:-}" == 1 ]] || from="$(reusable_tag "$repo" "$(image_paths "$repo" "$dir")" "$inputs")"
     if [[ -n "$from" ]]; then
       retag_image "$repo" "$from" "$tag"
       echo "  $repo: unchanged since $from, re-tagged"
@@ -179,7 +220,10 @@ prepare_images() {
       build+="${build:+ }$repo"
     fi
   done
-  [[ -n "$build" ]] || return 0
+  if [[ -z "$build" ]]; then
+    tag_build_inputs
+    return 0
+  fi
 
   if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then
     warn "Uncommitted changes are not deployed: the build uses the last commit only."
@@ -189,8 +233,6 @@ prepare_images() {
   git -C "$ROOT" archive --format=zip -o "$zip" HEAD
   aws_ s3 cp "$zip" "s3://$build_bucket/src.zip" --only-show-errors
   rm -f "$zip"
-  # The vendor hub URL is inlined into the storefront at build time.
-  vendor_url="$(vendor_hub_url)"
   info "Building $build on CodeBuild as $tag (vendor hub: $vendor_url)"
   BUILD_ID="$(aws_ codebuild start-build --project-name "$BUILD_PROJECT" \
     --environment-variables-override "name=IMAGE_TAG,value=$tag,type=PLAINTEXT" \
@@ -210,6 +252,7 @@ wait_build() {
     stream="$(aws_ codebuild batch-get-builds --ids "$build_id" --query 'builds[0].logs.streamName' --output text)"
     die "Build $status. Logs: aws logs tail /aws/codebuild/$BUILD_PROJECT --log-stream-names $stream --region $REGION"
   fi
+  tag_build_inputs
 }
 
 roll_services() {

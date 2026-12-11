@@ -30,6 +30,8 @@ interface GroupBase {
   fromBeginning: boolean;
   /** Live-only groups skip anything older: a rider ping or a "new order" alert is useless late. */
   maxAgeMs?: number;
+  /** Runs once before the group subscribes, such as seeding its inbox. */
+  prepare?: () => Promise<unknown>;
   /** Upkeep the consumer process runs on a timer, such as pruning old rows. */
   maintenance?: { everyMs: number; run: () => Promise<number> };
 }
@@ -90,6 +92,21 @@ export async function claimBatch(c: pg.PoolClient, groupId: string, records: Str
   return records.filter((r, i) => fresh.delete(ids[i]!));
 }
 
+/**
+ * When the event happened: the domain event's occurredAt (or a ping's at), else Kafka's produce
+ * time. An outbox backlog relayed late keeps its real age, so it is not shown as a fresh alert.
+ */
+export function eventTime(message: { value: Buffer | null; timestamp: string }): number {
+  try {
+    const value = JSON.parse(message.value?.toString() ?? '') as Record<string, unknown> | null;
+    const at = Date.parse(String(value?.occurredAt ?? value?.at ?? ''));
+    if (Number.isFinite(at)) return at;
+  } catch {
+    // Not JSON: the produce time will do; parsing errors are reported where the record is built.
+  }
+  return Number(message.timestamp);
+}
+
 export function isTooOld(group: Pick<GroupBase, 'maxAgeMs'>, timestamp: number, now = Date.now()) {
   return group.maxAgeMs !== undefined && Number.isFinite(timestamp) && now - timestamp > group.maxAgeMs;
 }
@@ -115,6 +132,7 @@ async function park(group: ConsumerGroup, topic: string, partition: number, mess
 
 /** Connects one group and starts reading. Returns the consumer so the caller can stop it. */
 export async function startGroup(client: Kafka, group: ConsumerGroup, onFatal: (err: unknown) => void): Promise<Consumer> {
+  await group.prepare?.();
   const consumer = client.consumer({ groupId: group.groupId, sessionTimeout: 30_000 });
   // kafkajs restarts itself after retriable errors; anything else leaves a consumer that reads
   // nothing, so the caller exits and ECS starts a fresh task.
@@ -127,7 +145,7 @@ export async function startGroup(client: Kafka, group: ConsumerGroup, onFatal: (
   if (group.mode === 'message') {
     await consumer.run({
       eachMessage: async ({ topic, partition, message }) => {
-        if (isTooOld(group, Number(message.timestamp))) return;
+        if (isTooOld(group, eventTime(message))) return;
         try {
           const record = toRecord(topic, partition, message);
           await runWithRequestId(record.requestId, () =>
@@ -149,7 +167,7 @@ export async function startGroup(client: Kafka, group: ConsumerGroup, onFatal: (
       eachBatch: async ({ batch, heartbeat }) => {
         const records: StreamRecord[] = [];
         for (const message of batch.messages) {
-          if (isTooOld(group, Number(message.timestamp))) continue;
+          if (isTooOld(group, eventTime(message))) continue;
           try {
             records.push(toRecord(batch.topic, batch.partition, message));
           } catch (err) {

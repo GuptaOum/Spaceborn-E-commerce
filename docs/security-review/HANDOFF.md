@@ -53,7 +53,7 @@ covered, then this file for how to keep going.
 `ops/spaceborn.sh test` uploads the working tree: every tracked file and every untracked file that
 `.gitignore` does not exclude. Make sure no secret file sits there un-ignored before running it.
 
-The last full run passed: 21 test files, 193 tests.
+The last full run passed: 21 test files, 198 tests.
 
 ### Recreating only the CodeBuild project
 
@@ -87,9 +87,7 @@ state, `terraform import` them first so the plan does not try to recreate them.
 Code-only items from [PENDING.md](PENDING.md) that need no AWS. The first handoff list is done (see
 [FIXES.md](FIXES.md)). Roughly in order of value:
 
-1. The open items from the business-logic sweep (PENDING.md, section 6): the split-checkout lock order,
-   one outbox event per email recipient, the conditional embedding write, file-before-row deletion.
-2. A nonce-based `script-src` and an allow-listed `connect-src` for the three Next.js apps.
+1. A nonce-based `script-src` and an allow-listed `connect-src` for the three Next.js apps.
 
 New code in the API that reads orders or payments must name its actor (`withActor`, or `asSystem`
 for work done on nobody's behalf); the API's login sees nothing otherwise, and the integration
