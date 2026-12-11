@@ -44,10 +44,10 @@ export function CartDispatches({ cart }: { cart: CartItem[] }) {
           <div className="min-w-0">
             <p className="font-bold">
               {dispatches.length > 1 ? `Part ${index + 1} from ` : 'Delivering from '}
-              {dispatch.storeName}
+              {dispatch.storeName || 'a shop near you'}
             </p>
             <p className="text-sb-muted">
-              {[dispatch.addressLine, dispatch.city, dispatch.pincode].filter(Boolean).join(', ')} · {dispatch.distanceKm} km away
+              {[dispatch.addressLine, dispatch.city, dispatch.pincode].filter(Boolean).join(', ')} · about {dispatch.distanceKm} km away
             </p>
             {dispatches.length > 1 && (
               <p className="truncate text-sb-muted">

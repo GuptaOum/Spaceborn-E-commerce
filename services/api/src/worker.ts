@@ -22,13 +22,16 @@ async function handle(row: OutboxRow) {
   switch (row.topic) {
     case 'refund.requested': {
       const request = row.payload as unknown as RefundRequest;
-      const { reference, amount } = await refundOwed(pool, request);
+      const { reference, provider, amount } = await refundOwed(pool, request);
       if (amount <= 0) {
         await settleRefundStatus(pool, request.paymentId);
         return;
       }
       let providerRefundId: string | null = null;
-      if (config.paymentsMode === 'razorpay') {
+      if (provider === 'razorpay') {
+        // A real payment is never marked refunded without Razorpay's refund; the job retries until
+        // the keys are back.
+        if (config.paymentsMode !== 'razorpay') throw new Error(`payment ${request.paymentId} needs a Razorpay refund but Razorpay is not configured`);
         if (!request.providerPaymentId) throw new Error(`payment ${request.paymentId} has no provider payment id to refund`);
         providerRefundId = (await refundPayment(request.providerPaymentId, amount, reference)).id ?? null;
       }

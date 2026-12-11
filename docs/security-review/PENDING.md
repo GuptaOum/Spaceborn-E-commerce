@@ -72,20 +72,11 @@ None of these has a demonstrated exploit. Grouped by area.
 **API**
 - The next deploy must run the migrate task before the API task moves to `spaceborn_api`;
   `ops/spaceborn.sh deploy` already does (migrate first, then the services).
-- The role upsert in `syncUser` can race an admin approval.
-- `grant-admin.ts` writes a role that no longer grants anything; make it write `admin_members`.
-- `POST /v1/catalog/resolve` and product offers reveal per-shop stock, addresses and fine distances;
-  consider coarsening or requiring sign-in.
-- Cache query embeddings in Redis, and rank search in two stages so cost no longer grows with
-  inventory size.
-- Rider-location rate limit is consumed before the ownership check.
-- Open alert streams are not closed when a store is suspended.
-- Dead-lettered rider pings keep precise GPS for 14 days.
-- Handover codes are stored in plaintext.
-- Razorpay:
-  - Branch refunds on the payment's provider, not the stack's mode.
-- Signed-in AI chat is limited only per user; add an IP or global daily window.
-- Vendor product submissions have no per-store rate limit and each one calls Bedrock twice.
+- Search ranks every nearby listing in one query; rank in two stages (keyword and vector shortlist,
+  then full scoring) so cost no longer grows with inventory size. Query embeddings are now cached.
+- Handover codes stay in plaintext on purpose: the customer's order page shows the code to read out
+  to the rider. They are 4 digits, expire, are customer-only under row-level security and lock after
+  a few wrong tries. Hashing them would need the code sent by SMS or email instead.
 
 **Frontends**
 - The CSP is a baseline (`frame-ancestors`, `base-uri`, `object-src`). Restricting `script-src` and

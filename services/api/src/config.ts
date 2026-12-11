@@ -65,6 +65,10 @@ const schema = z.object({
   AI_MEMORY_TABLE: z.string().optional().transform(unset),
   AI_CHAT_PER_10_MIN: z.coerce.number().int().min(1).max(1000).default(20),
   AI_CHAT_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(150),
+  /** Per network address, signed in or not, so many accounts from one place share one allowance. */
+  AI_CHAT_PER_IP_PER_DAY: z.coerce.number().int().min(1).max(100_000).default(400),
+  /** Every chat on the stack together: the ceiling on a day's model spend. */
+  AI_CHAT_GLOBAL_PER_DAY: z.coerce.number().int().min(1).max(10_000_000).default(20_000),
   // Comma-separated brokers inside the VPC. Unset: nothing is streamed and the outbox relay stays idle.
   KAFKA_BROKERS: z.string().optional().transform(unset),
   KAFKA_TOPIC_PREFIX: z.string().regex(/^[a-z0-9._-]+$/).default('spaceborn'),

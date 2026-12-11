@@ -34,19 +34,21 @@ export const refundReference = (request: RefundRequest) =>
 // What is still owed for one refund request: never more than was paid minus what went back already.
 export async function refundOwed(db: Db, request: RefundRequest) {
   const reference = refundReference(request);
-  const { rows } = await db.query<{ status: string; amount_paise: number; refunded: number; done: boolean }>(
-    `select p.status, p.amount_paise,
+  const { rows } = await db.query<{ status: string; provider: string; amount_paise: number; refunded: number; done: boolean }>(
+    `select p.status, p.provider, p.amount_paise,
             coalesce((${ORDER_REFUNDS}), 0)::bigint as refunded,
             exists(select 1 from payment_refunds r where r.payment_id = p.id and r.reference = $2) as done
        from payments p where p.id = $1`,
     [request.paymentId, reference],
   );
   const payment = rows[0];
-  if (!payment || payment.done) return { reference, amount: 0 };
-  if (request.duplicate) return { reference, amount: Number(request.amountPaise) };
-  if (payment.status === 'created' || payment.status === 'failed') return { reference, amount: 0 };
+  // The provider that took the money returns it, whatever mode the stack runs in today.
+  const provider = payment?.provider ?? 'mock';
+  if (!payment || payment.done) return { reference, provider, amount: 0 };
+  if (request.duplicate) return { reference, provider, amount: Number(request.amountPaise) };
+  if (payment.status === 'created' || payment.status === 'failed') return { reference, provider, amount: 0 };
   const remaining = Number(payment.amount_paise) - Number(payment.refunded);
-  return { reference, amount: Math.max(0, Math.min(Number(request.amountPaise), remaining)) };
+  return { reference, provider, amount: Math.max(0, Math.min(Number(request.amountPaise), remaining)) };
 }
 
 export async function recordRefund(db: Db, paymentId: string, reference: string, amount: number, providerRefundId: string | null) {

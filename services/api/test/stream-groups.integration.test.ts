@@ -61,7 +61,8 @@ beforeAll(async () => {
   const stores = await db.pool.query<{ id: string; owner_id: string }>('select id, owner_id from stores');
   bengaluruStore = stores.rows.find((s) => s.owner_id === 'seed-vendor-bengaluru')!.id;
   const product = await db.pool.query<{ product_id: string }>(
-    'select product_id from inventory where store_id = $1 and stock > 5 order by product_id limit 1',
+    // The best-stocked product, so the suite's several orders never sell it out.
+    'select product_id from inventory where store_id = $1 order by stock desc, product_id limit 1',
     [bengaluruStore],
   );
   productId = product.rows[0]!.product_id;
@@ -235,5 +236,17 @@ describe('orphan uploads', () => {
     const { existsSync } = await import('node:fs');
     const { join } = await import('node:path');
     expect(existsSync(join(process.env.UPLOAD_DIR!, key))).toBe(false);
+  });
+});
+
+describe('role sync', () => {
+  it('a request carrying an older role does not undo an approval saved meanwhile', async () => {
+    await db.pool.query(
+      `insert into users (id, email, role) values ('race-seller', 'race-seller@dev.local', 'vendor') on conflict (id) do update set role = 'vendor'`,
+    );
+    // The token still says customer, as it would for a request read just before the approval.
+    await call('race-seller:customer', 'GET', '/v1/me');
+    const { rows } = await db.pool.query<{ role: string }>(`select role from users where id = 'race-seller'`);
+    expect(rows[0]!.role).toBe('vendor');
   });
 });

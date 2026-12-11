@@ -1,10 +1,18 @@
 import type { Db } from '../db/pool.js';
 import { distanceSql } from '../lib/geo.js';
 import { LAT_WINDOW } from '../orders/fulfilment.js';
-import { etaMinutes } from '../orders/pricing.js';
+import { etaMinutes, MAX_ITEMS_PER_LINE } from '../orders/pricing.js';
 import { escapeLike } from '../routes/schemas.js';
 import { toPgVector } from './embeddings.js';
 import { embedQuery } from './search.js';
+
+/**
+ * What a shopper sees of a shop's stock and distance. Stock is capped at what one cart line may
+ * hold, and distance is rounded up to the next half kilometre, so the catalog cannot be used to
+ * read a shop's exact inventory or to triangulate where it is.
+ */
+export const shownStock = (expr: string) => `least(${expr}, ${MAX_ITEMS_PER_LINE})::int`;
+export const shownKm = (expr: string) => `(ceil(${expr} * 2) / 2)::float`;
 
 const PRODUCT_COLUMNS = `
   p.id, p.sku, p.name, p.brand, p.category_id as "categoryId", c.name as "categoryName",
@@ -12,7 +20,7 @@ const PRODUCT_COLUMNS = `
   case when p.image_key is not null then '/v1/catalog/products/' || p.id::text || '/image' else p.image_url end as "imageUrl",
   p.mrp, p.gst_rate as "gstRate", p.specs, p.badges,
   ('our_pick' = any(p.badges)) as "isChoice",
-  i.price, i.stock`;
+  i.price, ${shownStock('i.stock')} as stock`;
 
 // Every approved, online store whose delivery radius covers the customer.
 export const NEARBY_CTE = `
@@ -30,9 +38,9 @@ export const NEARBY_CTE = `
 const bestOfferSelect = (extra: { columns?: string; joins?: string } = {}) => `
   select distinct on (p.id)
          ${PRODUCT_COLUMNS},${extra.columns ? `\n         ${extra.columns},` : ''}
-         round(n.km::numeric, 1)::float as "distanceKm", n.avg_prep_minutes as "prepMinutes",
-         (select coalesce(sum(i2.stock), 0)::int from inventory i2 join nearby n2 on n2.id = i2.store_id
-           where i2.product_id = p.id and i2.is_listed and i2.stock > 0) as "nearbyStock",
+         ${shownKm('n.km')} as "distanceKm", n.avg_prep_minutes as "prepMinutes",
+         ${shownStock(`(select coalesce(sum(i2.stock), 0) from inventory i2 join nearby n2 on n2.id = i2.store_id
+           where i2.product_id = p.id and i2.is_listed and i2.stock > 0)`)} as "nearbyStock",
          (select count(*) from inventory i2 join nearby n2 on n2.id = i2.store_id
            where i2.product_id = p.id and i2.is_listed and i2.stock > 0)::int as "storeCount",
          (select count(*) from inventory i2 join nearby n2 on n2.id = i2.store_id

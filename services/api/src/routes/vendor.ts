@@ -252,7 +252,20 @@ vendorRouter.get('/product-submissions', requireApprovedStore, async (req, res) 
   res.json({ submissions: await listStoreSubmissions(storeId(req)) });
 });
 
+// Each submission or edit embeds its text and photo with Bedrock, so a shop gets a daily allowance.
+async function submissionBudget(req: Request, res: Response) {
+  const limit = await consume(`store:${storeId(req)}`, [
+    { name: 'subs1h', seconds: 3600, max: 30 },
+    { name: 'subs1d', seconds: 86_400, max: 100 },
+  ]);
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', String(limit.retryAfter));
+    throw new HttpError(429, 'rate_limited', 'You have sent a lot of products today. Please try again later.');
+  }
+}
+
 vendorRouter.post('/product-submissions', requireApprovedStore, async (req, res) => {
+  await submissionBudget(req, res);
   res.status(201).json({ submission: await createSubmission(storeId(req), parse(submissionBody, req.body)) });
 });
 
@@ -261,6 +274,7 @@ const updateSubmissionBody = submissionBody.extend({
 });
 
 vendorRouter.patch('/product-submissions/:id', requireApprovedStore, async (req, res) => {
+  await submissionBudget(req, res);
   res.json({ submission: await updateSubmission(storeId(req), parse(uuid, req.params.id), parse(updateSubmissionBody, req.body)) });
 });
 
@@ -400,7 +414,8 @@ vendorRouter.post('/orders/:id/location', requireApprovedStore, async (req, res)
   const orderId = parse(uuid, req.params.id);
   const body = parse(z.object({ lat: latitude, lng: longitude }), req.body);
   const user = currentUser(req);
-  const limit = await consume(`rider:${orderId.toLowerCase()}`, [{ name: 'rider', seconds: 60, max: 30 }]);
+  // Counted per shop and order, so another shop sending pings for this order cannot use up its limit.
+  const limit = await consume(`rider:${user.storeId}:${orderId.toLowerCase()}`, [{ name: 'rider', seconds: 60, max: 30 }]);
   if (!limit.allowed) {
     res.setHeader('Retry-After', String(limit.retryAfter));
     throw new HttpError(429, 'rate_limited', 'Location is being sent too often');
@@ -414,6 +429,8 @@ vendorRouter.post('/orders/:id/location', requireApprovedStore, async (req, res)
 // Redis the stream says so and closes; Seller Hub keeps its 20-second refresh and asks again later.
 const ALERT_PING_MS = 15_000;
 const ALERT_MAX_MS = 30 * 60_000;
+/** How often an open stream re-checks that the shop is still approved and owned by this seller. */
+const ALERT_RECHECK_MS = 60_000;
 
 vendorRouter.get('/alerts', requireApprovedStore, async (req, res) => {
   const release = acquireStream('alerts', storeId(req), 10, 1000);
@@ -428,12 +445,14 @@ vendorRouter.get('/alerts', requireApprovedStore, async (req, res) => {
   let open = true;
   let ping: NodeJS.Timeout | undefined;
   let cap: NodeJS.Timeout | undefined;
+  let recheck: NodeJS.Timeout | undefined;
   let unsubscribe: (() => Promise<void>) | null = null;
   const send = (event: string, data: unknown) => open && res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   const close = () => {
     if (!open) return;
     open = false;
     clearInterval(ping);
+    clearInterval(recheck);
     clearTimeout(cap);
     void unsubscribe?.();
     res.end();
@@ -462,6 +481,17 @@ vendorRouter.get('/alerts', requireApprovedStore, async (req, res) => {
   ping = setInterval(() => open && res.write(': ping\n\n'), ALERT_PING_MS);
   // Streams are recycled every half hour; Seller Hub reconnects on its own.
   cap = setTimeout(close, ALERT_MAX_MS);
+  // A suspended shop, or a seller who lost the store, stops receiving alerts within a minute.
+  const uid = currentUser(req).uid;
+  const store = storeId(req);
+  recheck = setInterval(() => {
+    vendor
+      .approvedStoreIdFor(uid)
+      .then((approved) => {
+        if (approved !== store) close();
+      })
+      .catch(() => undefined);
+  }, ALERT_RECHECK_MS);
 });
 
 // What customers nearby asked the copilot for and could not get from any store close to them.

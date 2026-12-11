@@ -158,3 +158,30 @@ All nine lower-priority items from PENDING.md section 6 (December 2026 sweep):
 - Tests: retry repeats only the failed email step (`outbox.integration`), event age
   (`stream-groups.test`), the one-time inbox seed and orphan-file cleanup (`stream-groups.integration`).
   CodeBuild: 21 files, 198 tests passing.
+
+## fix: API hardening items
+
+From PENDING.md section 5, API:
+
+- **Role sync race.** `syncUser` no longer overwrites a stored role with the one read at token time;
+  only the admin flag, decided from `admin_members`, changes it (`src/auth.ts`).
+- **`grant-admin` script.** Writes `admin_members` (optionally `--owner`), which is what grants admin
+  access, instead of a bare `users.role` (`src/scripts/grant-admin.ts`).
+- **Shop exposure in the catalog.** Shown stock is capped at one cart line (50), distances are rounded
+  up to the next half kilometre, and `/catalog/resolve` names the shop and its address to signed-in
+  shoppers only (`src/catalog/nearby.ts`, `src/routes/catalog.ts`, storefront `CartDispatches`).
+- **Query embeddings** are cached in Redis for a day, shared by every API task (`src/catalog/search.ts`).
+- **Rider-location limit** is counted per shop and order, so another shop cannot use up an order's
+  allowance before the ownership check.
+- **Alert streams** re-check every minute that the shop is still approved and owned by the seller, and
+  close otherwise.
+- **Dead-lettered locations** keep two decimals (about a kilometre) (`coarsenLocation`).
+- **Refunds** follow the provider that took the payment; a Razorpay payment is never marked refunded
+  without Razorpay's refund (`src/payments/refunds.ts`, `src/worker.ts`).
+- **AI chat** also has a per-address daily window for signed-in users and a stack-wide daily cap
+  (`AI_CHAT_PER_IP_PER_DAY`, `AI_CHAT_GLOBAL_PER_DAY`).
+- **Product submissions** are limited per shop (30 an hour, 100 a day), since each embeds text and photo.
+- Not changed: handover codes (kept readable for the customer, see PENDING.md) and two-stage search.
+- Tests: role race, guest vs signed-in cart resolve, location coarsening; a flaky stream-groups test
+  now picks the best-stocked product. CodeBuild: 21 files, 200 tests passing.
+

@@ -38,6 +38,29 @@ const MAX_PAYLOAD_CHARS = 8000;
  * Wraps a message that could not be processed so it can be parked on the dead-letter topic. The raw
  * text is kept (truncated) so an engineer can inspect and replay it; the original coordinates say where it came from.
  */
+const LOCATION_KEYS = new Set(['lat', 'lng', 'latitude', 'longitude']);
+
+/**
+ * Rounds every coordinate in a dead-lettered payload to two decimals (about a kilometre). A parked
+ * rider ping is kept for days for debugging; a precise trail of where someone rode is not needed.
+ */
+export function coarsenLocation(raw: string): string {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== 'object') return v;
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, LOCATION_KEYS.has(k) && typeof x === 'number' ? Math.round(x * 100) / 100 : walk(x)]),
+    );
+  };
+  return JSON.stringify(walk(value));
+}
+
 export function deadLetterMessage(source: FailedSource, rawPayload: string, err: unknown, group: string, now = new Date()): StreamMessage {
   const error = err instanceof Error ? err.message : String(err);
   return {
@@ -47,7 +70,7 @@ export function deadLetterMessage(source: FailedSource, rawPayload: string, err:
       failedAt: now.toISOString(),
       error: error.slice(0, 500),
       source: { topic: source.topic, partition: source.partition, offset: source.offset },
-      payload: rawPayload.slice(0, MAX_PAYLOAD_CHARS),
+      payload: coarsenLocation(rawPayload).slice(0, MAX_PAYLOAD_CHARS),
     },
     headers: { 'dlq-source-topic': source.topic, 'dlq-group': group },
   };

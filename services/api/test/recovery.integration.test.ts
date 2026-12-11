@@ -387,7 +387,7 @@ describe('a customer who pays twice', () => {
     expect(request).toMatchObject({ paymentId: payment.id, providerPaymentId: 'pay_second', amountPaise: payment.amount_paise });
 
     const owed = await refunds.refundOwed(db.pool, request);
-    expect(owed).toEqual({ reference: 'duplicate:pay_second', amount: payment.amount_paise });
+    expect(owed).toEqual({ reference: 'duplicate:pay_second', provider: 'razorpay', amount: payment.amount_paise });
     await refunds.recordRefund(db.pool, payment.id, owed.reference, owed.amount, 'rfnd_dup');
     expect((await refunds.refundOwed(db.pool, request)).amount).toBe(0);
 

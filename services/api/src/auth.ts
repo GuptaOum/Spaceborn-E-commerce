@@ -96,7 +96,11 @@ async function syncUser(user: AuthUser) {
         // Follows the token: a changed, not yet verified address stops receiving mail until verified.
         emailVerified: sql`case when excluded.email is null then ${users.emailVerified} else excluded.email_verified end`,
         fullName: sql`coalesce(${users.fullName}, excluded.full_name)`,
-        role: sql`excluded.role`,
+        // The token-time role was read before this request; an approval saved since then must win.
+        // Only the admin flag, decided from admin_members just now, changes the stored role here.
+        role: sql`case when excluded.role = 'admin' then 'admin'::user_role
+                       when ${users.role} = 'admin' then excluded.role
+                       else ${users.role} end`,
       },
     });
 

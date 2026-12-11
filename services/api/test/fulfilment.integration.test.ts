@@ -84,7 +84,8 @@ describe('location-first catalog', () => {
     // Nearest in-stock store sets the price: the second store is closer and sells A for ₹1.
     expect(a.price).toBe(1);
     expect(a.offerCount).toBe(2);
-    expect(a.nearbyStock).toBeGreaterThan(100); // pooled: the closer store's 100 plus the seeded store's
+    // Pooled across both stores (over 100), but shown capped at what one cart line may hold.
+    expect(a.nearbyStock).toBe(50);
     expect(typeof a.etaMinutes).toBe('number');
     // Customers never learn which shop is behind an offer.
     expect(a.storeId).toBeUndefined();
@@ -113,8 +114,8 @@ describe('location-first catalog', () => {
     expect((await call(null, 'GET', `/v1/catalog/products/${productA}?lat=${NOWHERE.latitude}&lng=${NOWHERE.longitude}`)).status).toBe(404);
   });
 
-  it('resolve previews a nearest-first split and says which shop sends what', async () => {
-    const both = await call(null, 'POST', '/v1/catalog/resolve', {
+  it('resolve previews a nearest-first split and tells a signed-in shopper which shop sends what', async () => {
+    const both = await call('resolve-shopper:customer', 'POST', '/v1/catalog/resolve', {
       ...{ lat: KANPUR.latitude, lng: KANPUR.longitude },
       items: [{ productId: productA, quantity: 1 }, { productId: productB, quantity: 1 }],
     });
@@ -132,7 +133,20 @@ describe('location-first catalog', () => {
       pincode: '208002',
       items: [{ productId: productA, quantity: 1 }],
     });
-    expect(both.body.dispatches[0].distanceKm).toBeLessThan(both.body.dispatches[1].distanceKm);
+    expect(both.body.dispatches[0].distanceKm).toBeLessThanOrEqual(both.body.dispatches[1].distanceKm);
+    // Distances are rounded up to the next half kilometre.
+    expect((both.body.dispatches[0].distanceKm * 2) % 1).toBe(0);
+
+    // A guest sees the split and the timing, never which shop or where it is.
+    const guest = await call(null, 'POST', '/v1/catalog/resolve', {
+      lat: KANPUR.latitude, lng: KANPUR.longitude,
+      items: [{ productId: productA, quantity: 1 }, { productId: productB, quantity: 1 }],
+    });
+    expect(guest.body.dispatches).toHaveLength(2);
+    for (const d of guest.body.dispatches) {
+      expect(d).toMatchObject({ storeName: '', addressLine: '', pincode: '' });
+      expect(d.etaMinutes).toEqual(expect.any(Number));
+    }
     expect(both.body.dispatches[1].items).toEqual([{ productId: productB, quantity: 1 }]);
     expect(both.body.dispatches[0].storeId).toBeUndefined();
 

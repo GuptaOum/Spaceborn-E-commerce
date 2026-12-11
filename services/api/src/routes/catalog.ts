@@ -8,7 +8,7 @@ import { db, ormFor } from '../db/orm.js';
 import { pool } from '../db/pool.js';
 import { categories, orderItems, orders, productReviews, products, users } from '../db/schema.js';
 import { badRequest, notFound, parse } from '../errors.js';
-import { countNearbyStores, NEARBY_CTE, nearbyProduct, searchNearby, withEta } from '../catalog/nearby.js';
+import { countNearbyStores, NEARBY_CTE, nearbyProduct, searchNearby, shownKm, shownStock, withEta } from '../catalog/nearby.js';
 import { pipeImage } from '../catalog/submissions.js';
 import { distanceSql } from '../lib/geo.js';
 import { storage } from '../storage.js';
@@ -160,7 +160,7 @@ catalogRouter.get('/catalog/products/:productId', readLimit, async (req, res) =>
   // price without ever naming the shop.
   const offers = await pool.query(
     `with ${NEARBY_CTE}
-     select round(n.km::numeric, 1)::float as "distanceKm", i.price, i.stock, n.avg_prep_minutes as "prepMinutes"
+     select ${shownKm('n.km')} as "distanceKm", i.price, ${shownStock('i.stock')} as stock, n.avg_prep_minutes as "prepMinutes"
        from inventory i join nearby n on n.id = i.store_id
       where i.product_id = $3 and i.is_listed
       order by (i.stock > 0) desc, n.km asc`,
@@ -294,7 +294,7 @@ catalogRouter.post('/catalog/products/:productId/reviews', requireAuth, async (r
   res.json({ success: true, orderNumber: delivered.orderNumber });
 });
 // Cart preview: which store would fulfil these items from this location, and what it costs.
-catalogRouter.post('/catalog/resolve', readLimit, async (req, res) => {
+catalogRouter.post('/catalog/resolve', readLimit, optionalAuth, async (req, res) => {
   const body = parse(
     z.object({
       lat: latitude,
@@ -306,9 +306,18 @@ catalogRouter.post('/catalog/resolve', readLimit, async (req, res) => {
   const quantities = new Map<string, number>();
   for (const { productId, quantity } of body.items) quantities.set(productId, (quantities.get(productId) ?? 0) + quantity);
   const resolution = await resolveCart(pool, body.lat, body.lng, quantities);
+  const km = (d: number) => Math.ceil(d * 2) / 2;
+  // Which shop packs the cart, and where it is, is shown to signed-in shoppers only. A guest sees the
+  // split and the timing, so the cart cannot be used to map shops and their stock anonymously.
+  const signedIn = Boolean(req.user);
   res.json({
     ...resolution,
-    store: resolution.store ? { distanceKm: resolution.store.distanceKm, etaMinutes: resolution.store.etaMinutes } : null,
+    store: resolution.store ? { distanceKm: km(resolution.store.distanceKm), etaMinutes: resolution.store.etaMinutes } : null,
+    dispatches: resolution.dispatches.map((d) =>
+      signedIn
+        ? { ...d, distanceKm: km(d.distanceKm) }
+        : { storeName: '', addressLine: '', city: d.city, pincode: '', distanceKm: km(d.distanceKm), etaMinutes: d.etaMinutes, items: d.items },
+    ),
   });
 });
 

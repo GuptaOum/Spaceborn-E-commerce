@@ -47,10 +47,23 @@ async function resolveCart(items: { productId: string; quantity: number }[]): Pr
 
 aiRouter.post('/ai/chat', optionalAuth, async (req, res) => {
   const body = parse(chatBody, req.body);
-  const limit = await consume(req.user ? `u:${req.user.uid}` : `ip:${req.ip ?? 'unknown'}`, [
+  const ip = `ip:${req.ip ?? 'unknown'}`;
+  const limit = await consume(req.user ? `u:${req.user.uid}` : ip, [
     { name: 'ai10m', seconds: 600, max: config.AI_CHAT_PER_10_MIN },
     { name: 'aiday', seconds: 86_400, max: config.AI_CHAT_PER_DAY },
   ]);
+  // A signed-in account is also counted by address, and every chat counts toward a daily total, so
+  // many accounts cannot together run up the model bill.
+  const byAddress = req.user ? await consume(ip, [{ name: 'aiipday', seconds: 86_400, max: config.AI_CHAT_PER_IP_PER_DAY }]) : limit;
+  const overall = await consume('all', [{ name: 'aiglobal', seconds: 86_400, max: config.AI_CHAT_GLOBAL_PER_DAY }]);
+  if (!overall.allowed) {
+    res.setHeader('Retry-After', String(overall.retryAfter));
+    throw new HttpError(429, 'rate_limited', 'The shopping assistant is very busy today. Please try again later.');
+  }
+  if (!byAddress.allowed) {
+    res.setHeader('Retry-After', String(byAddress.retryAfter));
+    throw new HttpError(429, 'rate_limited', 'You are sending messages very quickly. Please wait a few minutes and try again.');
+  }
   if (!limit.allowed) {
     res.setHeader('Retry-After', String(limit.retryAfter));
     throw new HttpError(429, 'rate_limited', 'You are sending messages very quickly. Please wait a few minutes and try again.');

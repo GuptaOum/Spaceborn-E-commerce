@@ -1,41 +1,24 @@
-import { firebaseAuth, setRoleClaims } from '../auth.js';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/orm.js';
 import { pool } from '../db/pool.js';
-import { users } from '../db/schema.js';
+import { adminMembers, users } from '../db/schema.js';
 
+// Adds an email to the admin team (admin_members), which is what grants admin access. Signing in
+// with a verified address is still required. Use the admin panel's Team page once one admin exists.
 const email = process.argv[2]?.trim().toLowerCase();
+const owner = process.argv.includes('--owner');
 if (!email) {
-  console.error('Usage: npm run grant-admin -- <email>');
+  console.error('Usage: npm run grant-admin -- <email> [--owner]');
   process.exit(1);
 }
 
-// 1. Check if user already exists in PostgreSQL
-const rows = await db.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${email}`);
+await db
+  .insert(adminMembers)
+  .values({ email, regions: null, isOwner: owner, addedBy: 'grant-admin script', note: 'added from the command line' })
+  .onConflictDoUpdate({ target: adminMembers.email, set: { isOwner: sql`${adminMembers.isOwner} or excluded.is_owner` } });
 
-if (rows.length > 0 && rows[0]) {
-  const uid = rows[0].id;
-  await db.update(users).set({ role: 'admin' }).where(eq(users.id, uid));
-  try {
-    await setRoleClaims(uid, 'admin', null);
-  } catch {}
-  console.log(`Granted admin role to ${email} (uid: ${uid}) in database.`);
-} else {
-  // Pre-authorize the email in PostgreSQL so when they sign in, they become admin immediately
-  const preauthId = `preauth-${Date.now()}`;
-  await db
-    .insert(users)
-    .values({ id: preauthId, email, fullName: 'Admin Preauth', role: 'admin' })
-    .onConflictDoUpdate({ target: users.id, set: { role: 'admin' } });
-  try {
-    const user = await firebaseAuth.getUserByEmail(email);
-    if (user?.uid) {
-      await db.update(users).set({ id: user.uid }).where(eq(users.id, preauthId));
-      await setRoleClaims(user.uid, 'admin', null);
-    }
-  } catch {}
-  console.log(`Pre-authorized ${email} as administrator in database.`);
-}
+// An existing account shows the role straight away; a new one gets it at first sign-in.
+await db.update(users).set({ role: 'admin' }).where(eq(sql`lower(${users.email})`, email));
 
-console.log(`${email} is now an admin. Sign in or refresh to take effect.`);
+console.log(`${email} is on the admin team${owner ? ' as an owner' : ''}. Sign in with a verified email to use the admin panel.`);
 await pool.end();

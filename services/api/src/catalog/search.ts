@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import { cacheGet, cacheSet } from '../cache.js';
 import { pool, type Db } from '../db/pool.js';
 import { logger } from '../logger.js';
 import { currentTextModel, embedText, toPgVector, type Embedding } from './embeddings.js';
@@ -6,6 +8,8 @@ import { currentTextModel, embedText, toPgVector, type Embedding } from './embed
 const QUERY_EMBED_TIMEOUT_MS = 1200;
 const CACHE_MAX = 500;
 const CACHE_TTL_MS = 30 * 60_000;
+/** Shared across API tasks in Redis, so a popular query is embedded once a day, not once per task. */
+const SHARED_TTL_S = 24 * 60 * 60;
 
 const queryCache = new Map<string, { embedding: Embedding; at: number }>();
 
@@ -19,12 +23,24 @@ export async function embedQuery(query: string): Promise<Embedding | null> {
   const hit = queryCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.embedding;
 
-  const embedding = await embedText(key, { timeoutMs: QUERY_EMBED_TIMEOUT_MS });
-  if (embedding.model !== currentTextModel()) return null;
+  const model = currentTextModel();
+  const sharedKey = `qemb:${model}:${crypto.createHash('sha256').update(key).digest('hex')}`;
+  const shared = await cacheGet<Embedding>(sharedKey).catch(() => undefined);
+  if (shared?.model === model && Array.isArray(shared.vector)) {
+    remember(key, shared);
+    return shared;
+  }
 
+  const embedding = await embedText(key, { timeoutMs: QUERY_EMBED_TIMEOUT_MS });
+  if (embedding.model !== model) return null;
+  await cacheSet(sharedKey, embedding, SHARED_TTL_S).catch(() => undefined);
+  remember(key, embedding);
+  return embedding;
+}
+
+function remember(key: string, embedding: Embedding) {
   if (queryCache.size >= CACHE_MAX) queryCache.delete(queryCache.keys().next().value!);
   queryCache.set(key, { embedding, at: Date.now() });
-  return embedding;
 }
 
 /**

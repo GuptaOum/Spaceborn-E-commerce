@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deadLetterMessage, parseStreamValue, withRetry } from '../src/streams/resilience.js';
+import { coarsenLocation, deadLetterMessage, parseStreamValue, withRetry } from '../src/streams/resilience.js';
 
 describe('withRetry', () => {
   it('retries with exponential backoff and returns the first success', async () => {
@@ -47,5 +47,16 @@ describe('parseStreamValue', () => {
     expect(() => parseStreamValue('[1]')).toThrow();
     expect(() => parseStreamValue('')).toThrow();
     expect(() => parseStreamValue('not json')).toThrow();
+  });
+});
+
+describe('dead-lettered locations', () => {
+  it('keeps about a kilometre of precision, at any depth, and leaves other values alone', () => {
+    const raw = JSON.stringify({ type: 'rider.position', data: { orderId: 'o1', lat: 12.971599, lng: 77.594566, seq: 3 } });
+    const out = JSON.parse(coarsenLocation(raw));
+    expect(out.data).toEqual({ orderId: 'o1', lat: 12.97, lng: 77.59, seq: 3 });
+    expect(coarsenLocation('not json')).toBe('not json');
+    const parked = deadLetterMessage({ topic: 't', partition: 0, offset: '1', key: null }, raw, new Error('x'), 'g');
+    expect(String((parked.value as { payload: string }).payload)).not.toContain('12.971599');
   });
 });
