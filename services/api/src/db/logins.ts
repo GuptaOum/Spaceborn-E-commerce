@@ -127,6 +127,7 @@ export async function ensureServiceLogins(c: pg.PoolClient) {
     // Migration 024 creates it; a database migrated before that still needs it for the grants below.
     await c.query(`do $$ begin
       if not exists (select 1 from pg_roles where rolname = 'app_system') then create role app_system nologin; end if;
+    exception when duplicate_object or unique_violation then null;
     end $$`);
     if (app) {
       await upsertRole(c, app);

@@ -167,6 +167,42 @@ describe('row-level security on orders and payments', () => {
     expect(mine).not.toContain(orderB);
   });
 
+  it('limits order items, status history, checkouts and refunds the same way', async () => {
+    const checkoutOf = async (id: string) =>
+      (await db.pool.query<{ checkout_id: string }>('select checkout_id from orders where id = $1', [id])).rows[0]!.checkout_id;
+    const [checkoutA, checkoutB] = [await checkoutOf(orderA), await checkoutOf(orderB)];
+    const counts = (who: import('../src/db/actor.js').DbActor) =>
+      asApp(who, async (c) => {
+        const n = async (sql: string, params: unknown[] = []) => (await c.query(sql, params)).rowCount ?? 0;
+        return {
+          itemsA: await n('select 1 from order_items where order_id = $1', [orderA]),
+          itemsB: await n('select 1 from order_items where order_id = $1', [orderB]),
+          historyB: await n('select 1 from order_status_history where order_id = $1', [orderB]),
+          checkoutA: await n('select 1 from checkouts where id = $1', [checkoutA]),
+          checkoutB: await n('select 1 from checkouts where id = $1', [checkoutB]),
+          refunds: await n('select 1 from payment_refunds'),
+        };
+      });
+    const customer = await counts({ role: 'customer', uid: 'rls-a' });
+    expect(customer.itemsA).toBeGreaterThan(0);
+    expect(customer).toMatchObject({ itemsB: 0, historyB: 0, checkoutA: 1, checkoutB: 0 });
+
+    const system = await counts({ role: 'system', uid: null });
+    expect(system.itemsB).toBeGreaterThan(0);
+    expect(system.historyB).toBeGreaterThan(0);
+
+    const nobody = await db.withTransaction(async (c) => {
+      await c.query('set local role rls_app');
+      const n = async (table: string) => (await c.query(`select 1 from ${table}`)).rowCount ?? 0;
+      return [await n('order_items'), await n('order_status_history'), await n('checkouts'), await n('payment_refunds')];
+    });
+    expect(nobody).toEqual([0, 0, 0, 0]);
+
+    for (const table of ['order_items', 'order_status_history', 'checkouts', 'payment_refunds']) {
+      expect((await apiPool!.query(`select 1 from ${table}`)).rowCount).toBe(0);
+    }
+  });
+
   it('still lets each customer read their own order through the API', async () => {
     const res = await fetch(`${base}/v1/orders/${orderA}`, { headers: { Authorization: 'Dev rls-b:customer' } });
     expect(res.status).toBe(404);

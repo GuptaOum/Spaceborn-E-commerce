@@ -116,3 +116,15 @@ Commits after the audited `050b08b` on `main`, oldest first. Numbers refer to [F
   never in `app_system`, even after a manual grant (`logins.integration.test.ts`).
 - Result: CodeBuild, 21 files, 192 tests passing; `terraform validate` and `fmt` clean.
 
+## security: row-level security on the tables linked to orders
+
+- Migration `025_rls_order_children.sql`: `order_items` and `order_status_history` rows are visible
+  when their order is, `payment_refunds` when its payment is, and `checkouts` to the customer who
+  made them. The system and admins see all; only the system and admins may write refunds. The
+  allow-all service-login policies on these tables are dropped by the next migrate run.
+- Creating the server-wide `app_system` role now tolerates another database creating it at the same
+  moment (migration 024 and `src/db/logins.ts`), which made parallel test runs flaky.
+- Test in `rls.integration.test.ts`: a customer sees only their own items, history and checkout; a
+  login with no actor, and the API request login, see none of the four tables.
+- Result: CodeBuild, 21 files, 193 tests passing.
+

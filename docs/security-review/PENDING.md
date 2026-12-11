@@ -68,9 +68,6 @@ None of these has a demonstrated exploit. Grouped by area.
 - Migrations are tracked by name only; add a checksum so edited migrations are noticed.
 
 **API**
-- The API's request login only scopes orders and payments. Tables joined to them (order items,
-  checkouts, status history) still have allow-all policies, so a query on those alone is not limited
-  by row-level security. Narrow them the same way if they ever hold more than order contents.
 - The next deploy must run the migrate task before the API task moves to `spaceborn_api`;
   `ops/spaceborn.sh deploy` already does (migrate first, then the services).
 - The role upsert in `syncUser` can race an admin approval.

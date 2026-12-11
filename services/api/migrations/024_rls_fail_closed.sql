@@ -14,6 +14,9 @@ begin
   if not exists (select 1 from pg_roles where rolname = 'app_system') then
     create role app_system nologin;
   end if;
+exception
+  -- Roles belong to the whole server; another database migrating at the same moment may win the race.
+  when duplicate_object or unique_violation then null;
 end $$;
 
 grant app_system to current_user;
