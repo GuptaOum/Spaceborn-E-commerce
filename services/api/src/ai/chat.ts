@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { pool } from '../db/pool.js';
 import { CircuitBreaker } from '../lib/breaker.js';
 import { logger } from '../logger.js';
+import { normaliseQuery } from '../streams/analytics.js';
 import { publishInBackground, TOPICS } from '../streams/kafka.js';
 import { CopilotUnavailable, streamCopilot, type CopilotCartLine } from './copilot.js';
 import { MAX_PRODUCTS, type Conversation, type ShownProduct } from './memory.js';
@@ -28,6 +29,8 @@ export interface ChatTurnInput {
   lng: number;
   areaLabel: string | null;
   user: { uid: string; name: string | null } | null;
+  /** Account or client address, only ever hashed: counts distinct people behind a demand signal. */
+  requester: string;
   authorization: string | null;
   cart: CopilotCartLine[];
   send: (event: ChatEvent) => void;
@@ -173,6 +176,26 @@ async function runFallback(input: ChatTurnInput, shown: ShownProduct[]): Promise
   };
 }
 
+/**
+ * Vendors see unmet searches, so a search only counts when every word of it is in what the customer
+ * typed. The model also reads the customer's orders and vendor-written product text; a query it builds
+ * from those (an order number, an address, an injected instruction) must never reach a shop.
+ */
+export function typedByCustomer(queries: unknown, message: string): string[] {
+  if (!Array.isArray(queries)) return [];
+  const typed = new Set(normaliseQuery(message).split(' ').filter(Boolean));
+  return queries.filter((q): q is string => {
+    if (typeof q !== 'string') return false;
+    const words = normaliseQuery(q).split(' ').filter(Boolean);
+    return words.length > 0 && words.every((w) => typed.has(w));
+  });
+}
+
+function requesterHash(requester: string): string {
+  const salt = config.COPILOT_TOKEN ?? config.FIREBASE_PROJECT_ID;
+  return createHash('sha256').update(`demand:${salt}:${requester}`).digest('hex').slice(0, 32);
+}
+
 export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult> {
   const started = Date.now();
   const shown: ShownProduct[] = [];
@@ -192,11 +215,12 @@ export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult>
       // Hashed and coarse: the stream is for demand analytics, not for following a customer around.
       conversation: createHash('sha256').update(input.conversationId).digest('hex').slice(0, 16),
       signedIn: Boolean(input.user),
+      requester: requesterHash(input.requester),
       mode: result.mode,
       outcome: result.outcome,
       area: { lat: Number(input.lat.toFixed(2)), lng: Number(input.lng.toFixed(2)), label: input.areaLabel },
       toolCalls: Array.isArray(result.meta.toolCalls) ? result.meta.toolCalls : [],
-      zeroResultQueries: Array.isArray(result.meta.zeroResultQueries) ? result.meta.zeroResultQueries : [],
+      zeroResultQueries: typedByCustomer(result.meta.zeroResultQueries, input.message),
       productsShown: result.shown.length,
       findings: Array.isArray(result.meta.findings) ? result.meta.findings : [],
       usage: result.meta.usage ?? null,

@@ -18,6 +18,18 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.
 /** Normalised so "ESP32 Cam " and "esp32 cam" count as one unmet need. */
 export const normaliseQuery = (q: string) => q.toLowerCase().replace(/[^\p{L}\p{N}.+#-]+/gu, ' ').trim().slice(0, 80);
 
+/**
+ * Vendors read these terms, so only things shaped like a product search pass: short, and nothing that
+ * looks like contact details, a link or an order or phone number. Part numbers like 18650 or 28byj-48 stay.
+ */
+export function isDemandTerm(normalised: string): boolean {
+  if (normalised.length < 2 || normalised.length > 60) return false;
+  if (normalised.split(' ').length > 6) return false;
+  if (/\d{7,}/.test(normalised.replace(/[\s.+#-]/g, ''))) return false;
+  if (/(^|\s)(https?|www)\b|\.(com|in|net|org|io|co)\b|#\d/.test(normalised)) return false;
+  return true;
+}
+
 async function applyAiEvent(c: pg.PoolClient, v: Record<string, unknown>) {
   if (v.type !== 'ai.chat.completed') return;
   const mode = v.mode === 'fallback' ? 'fallback' : 'copilot';
@@ -39,16 +51,25 @@ async function applyAiEvent(c: pg.PoolClient, v: Record<string, unknown>) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
   const queries = Array.isArray(v.zeroResultQueries) ? v.zeroResultQueries : [];
   const label = typeof area.label === 'string' ? area.label.slice(0, 120) : null;
+  // Events from before requester hashing count as one anonymous source, which alone never reaches vendors.
+  const requester = typeof v.requester === 'string' && /^[0-9a-f]{16,64}$/.test(v.requester) ? v.requester : 'unknown';
   for (const raw of new Set(queries.filter((q): q is string => typeof q === 'string').map(normaliseQuery))) {
-    if (raw.length < 2) continue;
+    if (!isDemandTerm(raw)) continue;
+    const fresh = await c.query(
+      `insert into ai_demand_requesters (query, area_lat, area_lng, requester)
+       values ($1, round($2::numeric, 2), round($3::numeric, 2), $4)
+       on conflict do nothing`,
+      [raw, lat, lng, requester],
+    );
     await c.query(
-      `insert into ai_demand_signals (query, area_lat, area_lng, area_label, misses)
-       values ($1, round($2::numeric, 2), round($3::numeric, 2), $4, 1)
+      `insert into ai_demand_signals (query, area_lat, area_lng, area_label, misses, requesters)
+       values ($1, round($2::numeric, 2), round($3::numeric, 2), $4, 1, $5)
        on conflict (query, area_lat, area_lng) do update set
          misses = ai_demand_signals.misses + 1,
+         requesters = ai_demand_signals.requesters + excluded.requesters,
          last_seen = now(),
          area_label = coalesce(excluded.area_label, ai_demand_signals.area_label)`,
-      [raw, lat, lng, label],
+      [raw, lat, lng, label, fresh.rowCount ? 1 : 0],
     );
   }
 }
@@ -78,6 +99,13 @@ export async function applyRecord(c: pg.PoolClient, group: string, record: Strea
   if (!(await claimOnce(c, group, record))) return false;
   await applyAnalytics(c, record, topics);
   return true;
+}
+
+/** Vendors only ever see the last 30 days, so older demand rows and who-asked hashes are dropped. */
+export async function pruneDemand(db: pg.Pool, days = 30) {
+  const requesters = await db.query(`delete from ai_demand_requesters where seen_at < now() - make_interval(days => $1)`, [days]);
+  const signals = await db.query(`delete from ai_demand_signals where last_seen < now() - make_interval(days => $1)`, [days]);
+  return (requesters.rowCount ?? 0) + (signals.rowCount ?? 0);
 }
 
 /** Kafka keeps a week of history, so inbox rows older than that can no longer be redelivered. */

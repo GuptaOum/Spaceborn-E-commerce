@@ -1,5 +1,5 @@
 import { pool } from '../../db/pool.js';
-import { applyAnalytics, pruneInbox } from '../analytics.js';
+import { applyAnalytics, pruneDemand, pruneInbox } from '../analytics.js';
 import { TOPICS } from '../kafka.js';
 import type { MessageGroup } from '../runner.js';
 
@@ -13,5 +13,5 @@ export const analyticsGroup: MessageGroup = {
   fromBeginning: true,
   mode: 'message',
   apply: (c, record) => applyAnalytics(c, record, TOPICS),
-  maintenance: { everyMs: HOUR_MS, run: () => pruneInbox(pool, 'spaceborn-analytics') },
+  maintenance: { everyMs: HOUR_MS, run: async () => (await pruneInbox(pool, 'spaceborn-analytics')) + (await pruneDemand(pool)) },
 };

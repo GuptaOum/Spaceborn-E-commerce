@@ -148,9 +148,10 @@ export async function trendingNear(db: Db, lat: number, lng: number, limit: numb
   if (heat.length === 0) return { trending: [], windowMinutes: WINDOW_MINUTES };
   const { products } = await searchNearby(db, { lat, lng, limit: 200 });
   const nearby = new Map(products.filter((p) => p.stock > 0).map((p) => [p.id as string, p]));
+  // Order only: the exact decayed score could be split back into individual views and purchases.
   const trending = heat
     .filter((h) => nearby.has(h.product_id))
     .slice(0, limit)
-    .map((h) => ({ ...nearby.get(h.product_id)!, heat: Number(h.heat.toFixed(2)) }));
+    .map((h) => nearby.get(h.product_id)!);
   return { trending, windowMinutes: WINDOW_MINUTES };
 }

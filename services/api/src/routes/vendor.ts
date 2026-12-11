@@ -161,11 +161,11 @@ vendorRouter.put('/inventory/:productId', requireApprovedStore, async (req, res)
   // when it is omitted. Stock is a delta, or an absolute value guarded by the count the vendor saw.
   const isListed = liftHold ? (body.isListed ?? true) : hold ? false : (body.isListed ?? null);
   const item = existing
-    ? await vendor.updateInventoryRow(storeId(req), productId, { ...body, isListed, liftHold })
+    ? await vendor.updateInventoryRow(storeId(req), productId, { ...body, isListed, liftHold, expectedHold: hold })
     : await vendor.insertInventoryRow(storeId(req), productId, body.price!, body.stock!, body.isListed ?? true);
   if (!item) {
     if (existing) {
-      throw conflict('Stock changed while you were editing. Refresh and try again.', {
+      throw conflict('This listing changed while you were editing (stock or an admin hold). Refresh and try again.', {
         code: 'stock_changed',
         currentStock: existing.stock,
       });

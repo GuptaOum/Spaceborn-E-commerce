@@ -590,7 +590,9 @@ export async function approveSubmission(
           [productId, sub.image_key, sub.image_embedding, sub.image_embedding_model],
         );
       }
-      if (sub.mpn && !product.rows[0].mpn_key) {
+      // The part number lives on the company-wide product, so only an all-regions admin (cities === null)
+      // may set it; a regional merge still attaches the stock and leaves the number for a global review.
+      if (sub.mpn && !product.rows[0].mpn_key && cities === null) {
         await c.query('savepoint mpn');
         try {
           await ormFor(c).update(products).set({ mpn: sub.mpn }).where(eq(products.id, productId));

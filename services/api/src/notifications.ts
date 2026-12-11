@@ -27,8 +27,8 @@ async function loadOrder(orderId: string): Promise<OrderMailRow | null> {
   const { rows } = await pool.query<OrderMailRow>(
     `select o.id, o.order_number, o.status, o.grand_total, o.eta_minutes, o.handover_otp,
             (o.handover_otp_expires_at > now()) as otp_live, o.cancel_reason, o.delivery_address,
-            u.email as customer_email, coalesce(u.full_name, o.delivery_address->>'fullName') as customer_name,
-            s.name as store_name, s.phone as store_phone, v.email as vendor_email,
+            case when u.email_verified then u.email end as customer_email, coalesce(u.full_name, o.delivery_address->>'fullName') as customer_name,
+            s.name as store_name, s.phone as store_phone, case when v.email_verified then v.email end as vendor_email,
             coalesce((select json_agg(json_build_object('name', oi.name, 'quantity', oi.quantity, 'lineTotal', oi.line_total) order by oi.name)
                from order_items oi where oi.order_id = o.id), '[]'::json) as items
        from orders o
@@ -157,8 +157,8 @@ interface JobMailRow {
 
 async function loadJob(jobId: string) {
   const { rows } = await pool.query<JobMailRow>(
-    `select j.job_number, j.status, l.kind, j.quote_amount, u.email as customer_email, u.full_name as customer_name,
-            s.name as store_name, v.email as vendor_email
+    `select j.job_number, j.status, l.kind, j.quote_amount, case when u.email_verified then u.email end as customer_email, u.full_name as customer_name,
+            s.name as store_name, case when v.email_verified then v.email end as vendor_email
        from fab_jobs j
        join service_listings l on l.id = j.listing_id
        join users u on u.id = j.customer_id

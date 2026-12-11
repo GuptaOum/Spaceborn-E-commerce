@@ -93,6 +93,7 @@ aiRouter.post('/ai/chat', optionalAuth, async (req, res) => {
       lng: body.lng,
       areaLabel: body.areaLabel ?? null,
       user: req.user ? { uid: req.user.uid, name: req.user.name } : null,
+      requester: req.user ? `u:${req.user.uid}` : `ip:${req.ip ?? 'unknown'}`,
       authorization: req.headers.authorization ?? null,
       cart,
       send,

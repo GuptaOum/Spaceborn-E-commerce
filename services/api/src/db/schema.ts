@@ -11,6 +11,7 @@ const timestamps = {
 export const users = pgTable('users', {
   id: text('id').primaryKey(),
   email: text('email'),
+  emailVerified: boolean('email_verified').notNull().default(false),
   fullName: text('full_name'),
   phone: text('phone'),
   role: text('role').notNull(),

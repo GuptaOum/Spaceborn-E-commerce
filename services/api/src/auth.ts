@@ -88,11 +88,13 @@ async function syncUser(user: AuthUser) {
 
   await ormFor(pool)
     .insert(users)
-    .values({ id: user.uid, email: user.email, fullName: user.name, role: effectiveRole })
+    .values({ id: user.uid, email: user.email, emailVerified: user.emailVerified && Boolean(user.email), fullName: user.name, role: effectiveRole })
     .onConflictDoUpdate({
       target: users.id,
       set: {
         email: sql`coalesce(excluded.email, ${users.email})`,
+        // Follows the token: a changed, not yet verified address stops receiving mail until verified.
+        emailVerified: sql`case when excluded.email is null then ${users.emailVerified} else excluded.email_verified end`,
         fullName: sql`coalesce(${users.fullName}, excluded.full_name)`,
         role: sql`excluded.role`,
       },

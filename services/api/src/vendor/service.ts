@@ -242,7 +242,16 @@ const inventoryResult = {
 export async function updateInventoryRow(
   storeId: string,
   productId: string,
-  change: { price?: number; stock?: number; stockDelta?: number; expectedStock?: number; isListed: boolean | null; liftHold: boolean },
+  change: {
+    price?: number;
+    stock?: number;
+    stockDelta?: number;
+    expectedStock?: number;
+    isListed: boolean | null;
+    liftHold: boolean;
+    /** The hold the caller decided from. An admin hold placed since then makes this update match nothing. */
+    expectedHold: string | null;
+  },
 ) {
   const stock =
     change.stock !== undefined
@@ -265,6 +274,7 @@ export async function updateInventoryRow(
         eq(inventory.storeId, storeId),
         eq(inventory.productId, productId),
         change.stock !== undefined ? eq(inventory.stock, change.expectedStock!) : undefined,
+        sql`${inventory.holdKind} is not distinct from ${change.expectedHold}`,
       ),
     )
     .returning({ ...inventoryResult, holdKind: inventory.holdKind });
@@ -351,6 +361,10 @@ export async function setServiceActive(storeId: string, id: string, isActive: bo
 // ---- Demand and messages --------------------------------------------------------------------
 
 /** What customers near the shop asked the copilot for and could not get. The distance maths stays in SQL. */
+// A query reaches vendors only once this many different people asked for it nearby, so no single
+// customer's words are shown to shops.
+const DEMAND_MIN_REQUESTERS = 3;
+
 export async function demandNearStore(storeId: string) {
   const [store] = await db
     .select({
@@ -370,6 +384,7 @@ export async function demandNearStore(storeId: string) {
        from (select *, area_lat::float8 as latitude, area_lng::float8 as longitude from ai_demand_signals) s
       cross join lateral (select ${distanceSql('$1::float8', '$2::float8')} as km) d
       where s.last_seen >= now() - interval '30 days'
+        and s.requesters >= ${DEMAND_MIN_REQUESTERS}
         and d.km <= $3::float8
       order by s.misses desc, s.last_seen desc
       limit 60`,
