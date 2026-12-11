@@ -1,8 +1,11 @@
 # Separate database logins, so a leaked service credential cannot change the schema or read tables the
 # service never touches. The RDS master login is left to the migrate task (and the bastion).
 #
-#   spaceborn_app  API, worker, consumer and rider-stream: read and write rows, no DDL, and no
-#                  writes to schema_migrations.
+#   spaceborn_app  Worker, consumer and rider-stream: read and write rows, no DDL, and no writes to
+#                  schema_migrations. A query that names no actor runs as the system (app_system).
+#   spaceborn_api  The API's request handling: the same rows and grants, but no system fallback, so
+#                  an orders or payments query that forgets to name its customer, store, admin or
+#                  the system sees nothing (migration 024).
 #   spaceborn_cad  CAD worker: reads the job and its files, writes fab_file_analysis, nothing else.
 #
 # Terraform only generates the passwords. The migrate task creates or updates the roles, their grants
@@ -12,6 +15,7 @@
 locals {
   db_logins = {
     app = "spaceborn_app"
+    api = "spaceborn_api"
     cad = "spaceborn_cad"
   }
 }

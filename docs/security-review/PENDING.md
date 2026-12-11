@@ -68,10 +68,11 @@ None of these has a demonstrated exploit. Grouped by area.
 - Migrations are tracked by name only; add a checksum so edited migrations are noticed.
 
 **API**
-- Orders row-level security now fails closed for any login outside `app_system` (migration 024).
-  The shared API, worker and consumer login is still in it, so a customer or vendor code path that
-  forgets `withActor` would still see every order. Closing that needs a separate login for request
-  handling, with system jobs (webhooks, admin screens, worker, consumers) on the `app_system` login.
+- The API's request login only scopes orders and payments. Tables joined to them (order items,
+  checkouts, status history) still have allow-all policies, so a query on those alone is not limited
+  by row-level security. Narrow them the same way if they ever hold more than order contents.
+- The next deploy must run the migrate task before the API task moves to `spaceborn_api`;
+  `ops/spaceborn.sh deploy` already does (migrate first, then the services).
 - The role upsert in `syncUser` can race an admin approval.
 - `grant-admin.ts` writes a role that no longer grants anything; make it write `admin_members`.
 - `POST /v1/catalog/resolve` and product offers reveal per-shop stock, addresses and fine distances;

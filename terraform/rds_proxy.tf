@@ -57,12 +57,12 @@ data "aws_iam_policy_document" "db_proxy_assume" {
   }
 }
 
-# The proxy accepts the app login (db_logins.tf) and the master login for the bastion, and reads
-# only those two secrets.
+# The proxy accepts the app and API logins (db_logins.tf) and the master login for the bastion, and
+# reads only those three secrets.
 data "aws_iam_policy_document" "db_proxy_secret" {
   statement {
     actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
-    resources = [local.db_secret_arn, aws_secretsmanager_secret.db_login["app"].arn]
+    resources = [local.db_secret_arn, aws_secretsmanager_secret.db_login["app"].arn, aws_secretsmanager_secret.db_login["api"].arn]
   }
   statement {
     actions   = ["kms:Decrypt"]
@@ -109,6 +109,12 @@ resource "aws_db_proxy" "main" {
     auth_scheme = "SECRETS"
     iam_auth    = "DISABLED"
     secret_arn  = aws_secretsmanager_secret.db_login["app"].arn
+  }
+
+  auth {
+    auth_scheme = "SECRETS"
+    iam_auth    = "DISABLED"
+    secret_arn  = aws_secretsmanager_secret.db_login["api"].arn
   }
 
   depends_on = [aws_iam_role_policy.db_proxy, aws_secretsmanager_secret_version.db_login]

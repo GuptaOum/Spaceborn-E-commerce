@@ -170,6 +170,7 @@ locals {
     e.name == "DB_STATEMENT_TIMEOUT_MS" ? { name = "DB_STATEMENT_TIMEOUT_MS", value = "0" } : e
     ], [
     { name = "DB_APP_USER", value = local.db_logins.app },
+    { name = "DB_API_USER", value = local.db_logins.api },
     { name = "DB_CAD_USER", value = local.db_logins.cad },
   ])
 
@@ -186,11 +187,18 @@ locals {
     { name = "DB_PASSWORD", valueFrom = "${aws_secretsmanager_secret.db_login["app"].arn}:password::" },
   ], local.backend_shared_secrets)
 
+  # The API serves requests on its own login, which has no system fallback (db_logins.tf).
+  api_secrets = concat([
+    { name = "DB_USER", valueFrom = "${aws_secretsmanager_secret.db_login["api"].arn}:username::" },
+    { name = "DB_PASSWORD", valueFrom = "${aws_secretsmanager_secret.db_login["api"].arn}:password::" },
+  ], local.backend_shared_secrets)
+
   # The master login, plus the service passwords it sets on their roles after migrating.
   migrate_secrets = concat([
     { name = "DB_USER", valueFrom = "${local.db_secret_arn}:username::" },
     { name = "DB_PASSWORD", valueFrom = "${local.db_secret_arn}:password::" },
     { name = "DB_APP_PASSWORD", valueFrom = "${aws_secretsmanager_secret.db_login["app"].arn}:password::" },
+    { name = "DB_API_PASSWORD", valueFrom = "${aws_secretsmanager_secret.db_login["api"].arn}:password::" },
     { name = "DB_CAD_PASSWORD", valueFrom = "${aws_secretsmanager_secret.db_login["cad"].arn}:password::" },
   ], local.backend_shared_secrets)
 
@@ -210,7 +218,7 @@ locals {
   services = {
     api = {
       image         = local.image["api"], cpu = 512, memory = 1024, port = 4000
-      command       = null, environment = local.backend_environment, secrets = local.backend_secrets
+      command       = null, environment = local.backend_environment, secrets = local.api_secrets
       task_role     = aws_iam_role.backend_task.arn, sg = aws_security_group.api.id
       desired       = var.api_desired_count
       target_groups = [aws_lb_target_group.api_public.arn, aws_lb_target_group.api_internal.arn]

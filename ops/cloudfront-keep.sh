@@ -87,6 +87,7 @@ KEPT_SECRETS=(
   'aws_secretsmanager_secret.copilot_token||spaceborn-prod/copilot-token'
   'aws_secretsmanager_secret.redis||spaceborn-prod/redis'
   'aws_secretsmanager_secret.db_login["app"]||spaceborn-prod/db-app'
+  'aws_secretsmanager_secret.db_login["api"]||spaceborn-prod/db-api'
   'aws_secretsmanager_secret.db_login["cad"]||spaceborn-prod/db-cad'
 )
 

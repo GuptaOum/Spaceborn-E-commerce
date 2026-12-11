@@ -10,6 +10,7 @@ import { approveSubmission, findSimilar, getAdminSubmission, listAdminSubmission
 import type pg from 'pg';
 import * as adminCatalog from '../admin/catalog.js';
 import * as adminStores from '../admin/stores.js';
+import { withActor } from '../db/actor.js';
 import { db, ormFor } from '../db/orm.js';
 import { pool, withTransaction, type Db } from '../db/pool.js';
 import { recordRefund, refundOwed, settleRefundStatus, type RefundRequest } from '../payments/refunds.js';
@@ -27,6 +28,12 @@ adminRouter.use(storefrontAdminRouter);
 // Every regional query uses the same predicate; `cities` is null for admins who see all regions.
 const CITY = (param: string) => `(${param}::text[] is null or sb_city_key(s.city) = any(${param}))`;
 
+/**
+ * Admin screens read every order and payment in the admin's regions, so their queries run as an admin
+ * (row-level security, migration 018). Region limits stay in each query.
+ */
+const asAdmin = <T>(fn: (c: pg.PoolClient) => Promise<T>, uid: string | null = null) => withActor({ role: 'admin', uid }, fn);
+
 adminRouter.get('/whoami', (req, res) => {
   const scope = adminScope(req);
   res.json({ admin: { email: scope.email, regions: scope.regions, isOwner: scope.isOwner, isGlobal: scope.regions === null } });
@@ -34,7 +41,7 @@ adminRouter.get('/whoami', (req, res) => {
 
 adminRouter.get('/overview', async (req, res) => {
   const cities = scopeCities(adminScope(req));
-  const { rows } = await pool.query(
+  const { rows } = await asAdmin((c) => c.query(
     `select (select count(*) from stores s where s.status = 'pending' and ${CITY('$1')}) as "pendingStores",
             (select count(*) from stores s where s.status = 'approved' and ${CITY('$1')}) as "approvedStores",
             (select count(*) from stores s where s.status = 'approved' and s.is_online and ${CITY('$1')}) as "onlineStores",
@@ -55,7 +62,7 @@ adminRouter.get('/overview', async (req, res) => {
               where j.status in ('submitted', 'quoted', 'pending_payment', 'in_production', 'ready', 'out_for_delivery')
                 and ${CITY('$1')}) as "activeFabJobs"`,
     [cities],
-  );
+  ));
   res.json({ overview: Object.fromEntries(Object.entries(rows[0]).map(([k, v]) => [k, Number(v)])) });
 });
 
@@ -294,7 +301,7 @@ async function decideStore(storeId: string, decision: StoreDecision, note: strin
     rejected: ['pending'],
     suspended: ['approved'],
   };
-  return withTransaction(async (c) => {
+  return withActor({ role: 'admin', uid: adminUid }, async (c) => {
     const store = await adminStores.lockStore(c, storeId, cities);
     if (!store) throw notFound('Store not found');
     if (!allowedFrom[decision].includes(store.status)) throw conflict(`A ${store.status} store cannot be ${decision}`);
@@ -381,7 +388,7 @@ adminRouter.get('/products', requireGlobalAdmin, async (req, res) => {
     req.query,
   );
   const search = q.q ? `%${escapeLike(q.q)}%` : null;
-  const { rows } = await pool.query(
+  const { rows } = await asAdmin((c) => c.query(
     `select ${PRODUCT_COLUMNS},
             (select count(*)::int from inventory i where i.product_id = p.id and i.is_listed) as "storeCount",
             (select coalesce(sum(oi.quantity), 0)::int from order_items oi join orders o on o.id = oi.order_id
@@ -409,7 +416,7 @@ adminRouter.get('/products', requireGlobalAdmin, async (req, res) => {
       order by p.updated_at desc
       limit $2 offset $3`,
     [search, q.limit, q.offset],
-  );
+  ));
   res.json({ products: rows });
 });
 
@@ -586,7 +593,7 @@ const refundEvent = (db: Db, id: number, cities: string[] | null, lock = false) 
   );
 
 adminRouter.get('/refunds', async (req, res) => {
-  const { rows } = await pool.query(
+  const { rows } = await asAdmin((c) => c.query(
     `select x.id, x.attempts, x.last_error as "lastError", x.failed_at as "failedAt",
             x.next_attempt_at as "nextAttemptAt", x.created_at as "createdAt",
             (x.payload->>'amountPaise')::bigint as "amountPaise",
@@ -601,13 +608,13 @@ adminRouter.get('/refunds', async (req, res) => {
       order by x.failed_at desc nulls last, x.id
       limit 100`,
     [scopeCities(adminScope(req))],
-  );
+  ));
   res.json({ refunds: rows.map((row) => ({ ...row, amountPaise: Number(row.amountPaise) })) });
 });
 
 adminRouter.post('/refunds/:id/retry', async (req, res) => {
   const id = parse(z.coerce.number().int().positive(), req.params.id);
-  const event = (await refundEvent(pool, id, scopeCities(adminScope(req)))).rows[0];
+  const event = (await asAdmin((c) => refundEvent(c, id, scopeCities(adminScope(req))))).rows[0];
   if (!event || event.processed) throw notFound('Refund not found');
   await pool.query(
     `update outbox set attempts = 0, failed_at = null, last_error = null, next_attempt_at = now()
@@ -623,7 +630,7 @@ adminRouter.post('/refunds/:id/retry', async (req, res) => {
 adminRouter.post('/refunds/:id/settle', requireGlobalAdmin, async (req, res) => {
   const id = parse(z.coerce.number().int().positive(), req.params.id);
   const body = parse(z.object({ reference: z.string().trim().min(3).max(120) }), req.body);
-  const settled = await withTransaction(async (c) => {
+  const settled = await asAdmin(async (c) => {
     const event = (await refundEvent(c, id, null, true)).rows[0];
     if (!event || event.processed) throw notFound('Refund not found');
     const { reference, amount } = await refundOwed(c, event.payload);

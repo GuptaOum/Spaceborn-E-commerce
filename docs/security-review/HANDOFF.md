@@ -53,7 +53,7 @@ covered, then this file for how to keep going.
 `ops/spaceborn.sh test` uploads the working tree: every tracked file and every untracked file that
 `.gitignore` does not exclude. Make sure no secret file sits there un-ignored before running it.
 
-The last full run passed: 21 test files, 188 tests.
+The last full run passed: 21 test files, 192 tests.
 
 ### Recreating only the CodeBuild project
 
@@ -87,11 +87,13 @@ state, `terraform import` them first so the plan does not try to recreate them.
 Code-only items from [PENDING.md](PENDING.md) that need no AWS. The first handoff list is done (see
 [FIXES.md](FIXES.md)). Roughly in order of value:
 
-1. A separate database login for API request handling, outside `app_system`, so a forgotten
-   `withActor` fails closed too (PENDING.md, section 5).
-2. The open items from the business-logic sweep (PENDING.md, section 6): the split-checkout lock order,
+1. The open items from the business-logic sweep (PENDING.md, section 6): the split-checkout lock order,
    one outbox event per email recipient, the conditional embedding write, file-before-row deletion.
-3. A nonce-based `script-src` and an allow-listed `connect-src` for the three Next.js apps.
+2. A nonce-based `script-src` and an allow-listed `connect-src` for the three Next.js apps.
+
+New code in the API that reads orders or payments must name its actor (`withActor`, or `asSystem`
+for work done on nobody's behalf); the API's login sees nothing otherwise, and the integration
+suites run on that login, so a miss shows up as a failing test.
 
 Add or adjust a test for each code change and run the suite on CodeBuild before committing.
 

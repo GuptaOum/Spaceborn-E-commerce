@@ -8,6 +8,7 @@ import { startTestDb } from './testdb.js';
 
 const APP = { role: 'spaceborn_app', password: 'app-password-0123456789abcdef' };
 const CAD = { role: 'spaceborn_cad', password: 'cad-password-0123456789abcdef' };
+const API = { role: 'spaceborn_api', password: 'api-password-0123456789abcdef' };
 
 let testDb: Awaited<ReturnType<typeof startTestDb>>;
 let owner: pg.Client;
@@ -43,6 +44,8 @@ beforeAll(async () => {
     DB_APP_PASSWORD: APP.password,
     DB_CAD_USER: CAD.role,
     DB_CAD_PASSWORD: CAD.password,
+    DB_API_USER: API.role,
+    DB_API_PASSWORD: API.password,
   });
   ({ ensureServiceLogins } = await import('../src/db/logins.js'));
   owner = new pg.Client({
@@ -113,6 +116,30 @@ describe('app login', () => {
       await expect(c.query('create table sneaky (id int)')).rejects.toThrow(/permission denied/);
       await expect(c.query('drop table users')).rejects.toThrow(/must be owner/);
       await expect(c.query(`insert into schema_migrations values ('999_fake.sql')`)).rejects.toThrow(/permission denied/);
+    });
+  });
+});
+
+describe('API request login', () => {
+  const inSystem = async (role: string) =>
+    (await owner.query<{ m: boolean }>(`select pg_has_role($1, 'app_system', 'member') as m`, [role])).rows[0]!.m;
+
+  it('is the only app login without the system fallback', async () => {
+    expect(await inSystem(APP.role)).toBe(true);
+    expect(await inSystem(API.role)).toBe(false);
+  });
+
+  it('loses the fallback again if someone grants it by hand', async () => {
+    await owner.query(`grant app_system to ${API.role}`);
+    await refresh();
+    expect(await inSystem(API.role)).toBe(false);
+  });
+
+  it('reads and writes the same tables as the app login', async () => {
+    await asLogin(API, async (c) => {
+      expect((await c.query('select id from users')).rowCount).toBeGreaterThan(0);
+      await expect(c.query('create table sneaky_api (id int)')).rejects.toThrow(/permission denied/);
+      await expect(c.query(`insert into schema_migrations values ('998_fake.sql')`)).rejects.toThrow(/permission denied/);
     });
   });
 });

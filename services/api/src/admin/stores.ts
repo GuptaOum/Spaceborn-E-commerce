@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, sql, type SQL } from 'drizzle-orm';
 import type pg from 'pg';
-import { db, txDb, type Orm } from '../db/orm.js';
+import { withActor } from '../db/actor.js';
+import { db, ormFor, txDb, type Orm } from '../db/orm.js';
 import { categories, fabJobs, inventory, orderItems, orders, products, storeMessages, stores, users } from '../db/schema.js';
 
 // Data access for the admin panel's store screens. Every query is limited to the admin's regions;
@@ -58,7 +59,8 @@ const unitsIn = (statusFilter: SQL) => sql<number>`(select coalesce(sum(${orderI
      and ${statusFilter})`;
 
 export async function storeShelf(storeId: string) {
-  return db
+  // The sold and held counts read orders, so this runs as an admin (row-level security, migration 018).
+  return withActor({ role: 'admin', uid: null }, (c) => ormFor(c)
     .select({
       productId: products.id,
       sku: products.sku,
@@ -86,7 +88,7 @@ export async function storeShelf(storeId: string) {
     .innerJoin(categories, eq(categories.id, products.categoryId))
     .where(eq(inventory.storeId, storeId))
     .orderBy(desc(inventory.isListed), asc(categories.name), asc(products.name))
-    .limit(500);
+    .limit(500));
 }
 
 export async function pendingProposalCount(storeId: string): Promise<number> {

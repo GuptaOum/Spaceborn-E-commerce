@@ -1,7 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startTestDb } from './testdb.js';
+import { importAppOnApiLogin, startTestDb } from './testdb.js';
 
 // Row-level security on orders and payments (migration 018). These tests talk to Postgres directly
 // under an actor, the way the API does, so they prove the database refuses rows even when a query
@@ -11,6 +11,7 @@ let testDb: Awaited<ReturnType<typeof startTestDb>>;
 let server: Server;
 let base: string;
 let db: typeof import('../src/db/pool.js');
+let apiPool: import('pg').Pool | undefined;
 let actor: typeof import('../src/db/actor.js');
 let bengaluruStore: string;
 let puneStore: string;
@@ -76,7 +77,8 @@ beforeAll(async () => {
   );
   productId = product.rows[0]!.product_id;
 
-  const { createApp } = await import('../src/app.js');
+  const { createApp, pool: appPool } = await importAppOnApiLogin(db.pool);
+  apiPool = appPool;
   server = createApp().listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
@@ -86,6 +88,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   server?.close();
+  await apiPool?.end();
   await db?.pool.end();
   await testDb?.stop();
 }, 60_000);
@@ -145,6 +148,23 @@ describe('row-level security on orders and payments', () => {
     } finally {
       await db.pool.query('revoke app_system from rls_app');
     }
+  });
+
+  it('gives the API request login no orders until code names who it acts for', async () => {
+    const login = await apiPool!.query<{ super: boolean; system: boolean }>(
+      `select rolsuper as super, pg_has_role(current_user, 'app_system', 'member') as system from pg_roles where rolname = current_user`,
+    );
+    expect(login.rows[0]).toEqual({ super: false, system: false });
+    expect((await apiPool!.query('select id from orders')).rowCount).toBe(0);
+    expect((await apiPool!.query('select id from payments')).rowCount).toBe(0);
+
+    // The app's own copy of the actor helpers, on the same request login.
+    const appActor = await import('../src/db/actor.js');
+    const ids = (c: import('pg').PoolClient) => c.query<{ id: string }>('select id from orders').then((r) => r.rows.map((x) => x.id));
+    expect(await appActor.asSystem(ids)).toEqual(expect.arrayContaining([orderA, orderB]));
+    const mine = await appActor.withActor({ role: 'customer', uid: 'rls-a' }, ids);
+    expect(mine).toContain(orderA);
+    expect(mine).not.toContain(orderB);
   });
 
   it('still lets each customer read their own order through the API', async () => {

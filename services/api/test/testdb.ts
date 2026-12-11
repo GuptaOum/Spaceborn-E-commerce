@@ -1,7 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
+import { vi } from 'vitest';
 
 /**
  * Tests run against an embedded Postgres by default. Set TEST_DB_HOST (and optionally
@@ -65,4 +67,35 @@ export async function startTestDb(dbName: string, embeddedPort: number, uploadsS
       if (embedded) await embedded.stop();
     },
   };
+}
+
+/**
+ * Loads the app the way it runs on AWS: on its own request login (DB_API_USER), which is not a
+ * superuser and gets no system access to orders or payments unless code names an actor (migration
+ * 024). Call it after migrate and seed. The test keeps its own superuser pool for setup and checks;
+ * modules the test imports after this one share the app's copies, so they run on the request login too.
+ */
+export async function importAppOnApiLogin(setupPool: pg.Pool) {
+  const role = `api_${process.env.DB_NAME}`;
+  const password = randomBytes(24).toString('hex');
+  const owner = { DB_USER: process.env.DB_USER!, DB_PASSWORD: process.env.DB_PASSWORD! };
+  Object.assign(process.env, { DB_API_USER: role, DB_API_PASSWORD: password });
+  const { ensureServiceLogins } = await import('../src/db/logins.js');
+  const c = await setupPool.connect();
+  try {
+    await ensureServiceLogins(c);
+  } finally {
+    c.release();
+    delete process.env.DB_API_USER;
+    delete process.env.DB_API_PASSWORD;
+  }
+  Object.assign(process.env, { DB_USER: role, DB_PASSWORD: password });
+  vi.resetModules();
+  try {
+    const { createApp } = await import('../src/app.js');
+    const { pool } = await import('../src/db/pool.js');
+    return { createApp, pool };
+  } finally {
+    Object.assign(process.env, owner);
+  }
 }

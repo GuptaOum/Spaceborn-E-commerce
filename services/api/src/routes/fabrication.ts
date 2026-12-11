@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { currentUser, requireAuth } from '../auth.js';
+import { withActor } from '../db/actor.js';
 import { pool } from '../db/pool.js';
 import { badRequest, HttpError, notFound, parse } from '../errors.js';
 import { distanceSql } from '../lib/geo.js';
@@ -188,10 +189,12 @@ jobs.post('/jobs/:id/cancel', async (req, res) => {
 });
 
 async function jobPaymentForCustomer(jobId: string, customerId: string) {
-  const { rows } = await pool.query<{ provider: string; provider_order_id: string }>(
-    `select p.provider, p.provider_order_id from payments p join fab_jobs j on j.id = p.fab_job_id
-      where j.id = $1 and j.customer_id = $2`,
-    [jobId, customerId],
+  const { rows } = await withActor({ role: 'customer', uid: customerId }, (c) =>
+    c.query<{ provider: string; provider_order_id: string }>(
+      `select p.provider, p.provider_order_id from payments p join fab_jobs j on j.id = p.fab_job_id
+        where j.id = $1 and j.customer_id = $2`,
+      [jobId, customerId],
+    ),
   );
   if (!rows[0]) throw notFound('Payment not found');
   return rows[0];

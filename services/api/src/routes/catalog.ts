@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { currentUser, optionalAuth, requireAuth } from '../auth.js';
 import { cacheGet, cacheSet, catalogGeneration } from '../cache.js';
 import { and, desc, eq, or, sql } from 'drizzle-orm';
-import { db } from '../db/orm.js';
+import { withActor } from '../db/actor.js';
+import { db, ormFor } from '../db/orm.js';
 import { pool } from '../db/pool.js';
 import { categories, orderItems, orders, productReviews, products, users } from '../db/schema.js';
 import { badRequest, notFound, parse } from '../errors.js';
@@ -185,7 +186,7 @@ async function resolveProductDbId(identifier: string): Promise<{ id: string; sku
 
 /** The customer's most recent delivered order containing this product: only buyers may review it. */
 async function latestDeliveredOrder(product: { id: string; sku: string }, customerId: string) {
-  const [order] = await db
+  const [order] = await withActor({ role: 'customer', uid: customerId }, (c) => ormFor(c)
     .select({ orderNumber: orders.orderNumber })
     .from(orderItems)
     .innerJoin(orders, eq(orders.id, orderItems.orderId))
@@ -197,7 +198,7 @@ async function latestDeliveredOrder(product: { id: string; sku: string }, custom
       ),
     )
     .orderBy(desc(orders.createdAt))
-    .limit(1);
+    .limit(1));
   return order ?? null;
 }
 

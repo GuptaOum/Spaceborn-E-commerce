@@ -98,5 +98,21 @@ Commits after the audited `050b08b` on `main`, oldest first. Numbers refer to [F
   other login, such as a new service, a reporting tool or a manual session, sees nothing.
 - Tests in `rls.integration.test.ts`: a login outside `app_system` sees no orders or payments, and the
   same login sees them once granted `app_system`.
-- What remains is in [PENDING.md](PENDING.md): a separate login for request handling.
+
+## security: the API serves requests on its own database login
+
+- New login `spaceborn_api` (`terraform/db_logins.tf`), used only by the API service. The migrate task
+  creates it with the same grants as `spaceborn_app` but outside `app_system`, and revokes the role
+  again if someone grants it by hand (`src/db/logins.ts`). RDS Proxy accepts it. The worker, the
+  consumers and rider-stream stay on `spaceborn_app`, which keeps the system fallback.
+- Every orders or payments query in the API now names who it runs for: the customer, the store, an
+  admin, or the system through the new `asSystem` helper (`src/db/actor.ts`) for webhooks, payment
+  set-up and sweeps. A query that names nobody on this login sees no orders and no payments, so a
+  missed `withActor` shows up as missing data instead of a leak.
+- Seven integration suites (fulfilment, recovery, rls, storefront, tracking, listings, rbac) now boot
+  the app on a real non-superuser login made the same way (`importAppOnApiLogin` in
+  `test/testdb.ts`), so every flow they drive runs under row-level security. New tests: the request
+  login sees nothing without an actor and the right rows with one (`rls.integration.test.ts`); it is
+  never in `app_system`, even after a manual grant (`logins.integration.test.ts`).
+- Result: CodeBuild, 21 files, 192 tests passing; `terraform validate` and `fmt` clean.
 

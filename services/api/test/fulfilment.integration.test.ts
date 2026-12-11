@@ -1,12 +1,13 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startTestDb } from './testdb.js';
+import { importAppOnApiLogin, startTestDb } from './testdb.js';
 
 let testDb: Awaited<ReturnType<typeof startTestDb>>;
 let server: Server;
 let base: string;
 let db: typeof import('../src/db/pool.js');
+let apiPool: import('pg').Pool | undefined;
 let kanpurStore: string;
 let secondKanpurStore: string;
 let productA: string;
@@ -58,13 +59,15 @@ beforeAll(async () => {
   secondKanpurStore = second.rows[0]!.id;
   await db.pool.query('insert into inventory (store_id, product_id, price, stock) values ($1, $2, 1, 100)', [secondKanpurStore, productA]);
 
-  const { createApp } = await import('../src/app.js');
+  const { createApp, pool: appPool } = await importAppOnApiLogin(db.pool);
+  apiPool = appPool;
   server = createApp().listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 180_000);
 
 afterAll(async () => {
   server?.close();
+  await apiPool?.end();
   await db?.pool.end();
   await testDb?.stop();
 }, 60_000);

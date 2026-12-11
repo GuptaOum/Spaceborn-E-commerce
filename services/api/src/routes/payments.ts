@@ -2,6 +2,7 @@ import express, { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { currentUser, requireAuth } from '../auth.js';
+import { withActor } from '../db/actor.js';
 import { pool } from '../db/pool.js';
 import { badRequest, notFound, parse } from '../errors.js';
 import { logger } from '../logger.js';
@@ -13,7 +14,7 @@ export const paymentsRouter = Router();
 const json = express.json({ limit: '20kb' });
 
 async function paymentForCustomer(orderId: string, customerId: string) {
-  const { rows } = await pool.query(
+  const { rows } = await withActor({ role: 'customer', uid: customerId }, (c) => c.query(
     `select p.provider, p.provider_order_id
        from payments p
        left join orders o on o.id = p.order_id
@@ -23,7 +24,7 @@ async function paymentForCustomer(orderId: string, customerId: string) {
         and coalesce(o.customer_id, part.customer_id, c.customer_id) = $2
       limit 1`,
     [orderId, customerId],
-  );
+  ));
   if (!rows[0]) throw notFound('Payment not found');
   return rows[0] as { provider: string; provider_order_id: string };
 }

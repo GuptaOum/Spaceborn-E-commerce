@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type pg from 'pg';
 import { cachePublish, cacheSubscribe } from '../cache.js';
-import { pool, type Db } from '../db/pool.js';
+import { withActor } from '../db/actor.js';
+import type { Db } from '../db/pool.js';
 import { conflict, notFound } from '../errors.js';
 import { haversineKm } from '../lib/geo.js';
 import { logger } from '../logger.js';
@@ -119,8 +120,9 @@ function toSnapshot(row: TrackRow): TrackingSnapshot {
 }
 
 /** What the customer who placed the order may see right now. 404 for anyone else. */
-export async function trackingSnapshot(orderId: string, customerId: string, db: Db = pool): Promise<TrackingSnapshot> {
-  const { rows } = await db.query<TrackRow>(TRACK_SELECT, [orderId]);
+export async function trackingSnapshot(orderId: string, customerId: string, db?: Db): Promise<TrackingSnapshot> {
+  const read = (c: Db) => c.query<TrackRow>(TRACK_SELECT, [orderId]);
+  const { rows } = await (db ? read(db) : withActor({ role: 'customer', uid: customerId }, read));
   const row = rows[0];
   if (!row || row.customer_id !== customerId) throw notFound('Order not found');
   return toSnapshot(row);
@@ -210,7 +212,9 @@ export async function applyRiderPings(c: pg.PoolClient, pings: RiderPing[]) {
  */
 export async function recordRiderPosition(orderId: string, storeId: string, lat: number, lng: number) {
   if (kafkaEnabled()) {
-    const { rows } = await pool.query<TrackRow>(`${TRACK_SELECT} and o.store_id = $2`, [orderId, storeId]);
+    const { rows } = await withActor({ role: 'vendor', uid: null, storeId }, (c) =>
+      c.query<TrackRow>(`${TRACK_SELECT} and o.store_id = $2`, [orderId, storeId]),
+    );
     const row = rows[0];
     if (!row) throw notFound('Order not found');
     if (row.status !== 'out_for_delivery') {
@@ -229,7 +233,15 @@ export async function recordRiderPosition(orderId: string, storeId: string, lat:
 }
 
 async function recordRiderPositionDirect(orderId: string, storeId: string, lat: number, lng: number) {
-  const { rows } = await pool.query<TrackRow>(
+  const row = await withActor({ role: 'vendor', uid: null, storeId }, (c) => savePosition(c, orderId, storeId, lat, lng));
+  const snapshot = toSnapshot(row);
+  const rider = snapshot.rider!;
+  await publishTracking(orderId, { type: 'position', ...rider });
+  return { remainingKm: rider.remainingKm, etaMinutes: rider.etaMinutes, at: rider.at };
+}
+
+async function savePosition(c: pg.PoolClient, orderId: string, storeId: string, lat: number, lng: number): Promise<TrackRow> {
+  const { rows } = await c.query<TrackRow>(
     `update orders
         set rider_lat = $3, rider_lng = $4, rider_at = now()
       where id = $1 and store_id = $2 and status = 'out_for_delivery'
@@ -237,7 +249,7 @@ async function recordRiderPositionDirect(orderId: string, storeId: string, lat: 
     [orderId, storeId, lat, lng],
   );
   if (rows.length === 0) {
-    const { rows: existing } = await pool.query<{ status: OrderStatus }>(
+    const { rows: existing } = await c.query<{ status: OrderStatus }>(
       `select status from orders where id = $1 and store_id = $2`,
       [orderId, storeId],
     );
@@ -245,11 +257,8 @@ async function recordRiderPositionDirect(orderId: string, storeId: string, lat: 
     if (!current) throw notFound('Order not found');
     throw conflict(`Location is only shared while the order is out for delivery (it is ${current.status})`);
   }
-  const { rows: full } = await pool.query<TrackRow>(TRACK_SELECT, [orderId]);
+  const { rows: full } = await c.query<TrackRow>(TRACK_SELECT, [orderId]);
   const row = full[0];
   if (!row) throw notFound('Order not found');
-  const snapshot = toSnapshot(row);
-  const rider = snapshot.rider!;
-  await publishTracking(orderId, { type: 'position', ...rider });
-  return { remainingKm: rider.remainingKm, etaMinutes: rider.etaMinutes, at: rider.at };
+  return row;
 }

@@ -28,3 +28,14 @@ export function withActor<T>(actor: DbActor, fn: (c: pg.PoolClient) => Promise<T
     return fn(c);
   });
 }
+
+export const SYSTEM = { role: 'system' as const, uid: null };
+
+/**
+ * A transaction for work done on nobody's behalf: webhooks, sweeps, admin totals. It has to be named:
+ * the API's own login gets no system access by default (migration 024), so a query that forgets its
+ * actor sees no orders or payments instead of everyone's.
+ */
+export function asSystem<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  return withActor(SYSTEM, fn);
+}

@@ -1,7 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startTestDb } from './testdb.js';
+import { importAppOnApiLogin, startTestDb } from './testdb.js';
 
 // What happens when a checkout, a shop or a refund goes wrong halfway through.
 
@@ -9,6 +9,7 @@ let testDb: Awaited<ReturnType<typeof startTestDb>>;
 let server: Server;
 let base: string;
 let db: typeof import('../src/db/pool.js');
+let apiPool: import('pg').Pool | undefined;
 let kanpurStore: string;
 let secondStore: string;
 let productA: string;
@@ -100,7 +101,8 @@ beforeAll(async () => {
   await db.pool.query('insert into inventory (store_id, product_id, price, stock) values ($1, $2, 120, 100)', [secondStore, productA]);
   await db.pool.query(`insert into admin_members (email, is_owner, note) values ('root-admin@dev.local', true, 'test owner')`);
 
-  const { createApp } = await import('../src/app.js');
+  const { createApp, pool: appPool } = await importAppOnApiLogin(db.pool);
+  apiPool = appPool;
   server = createApp().listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
@@ -114,6 +116,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   server?.close();
+  await apiPool?.end();
   await db?.pool.end();
   await testDb?.stop();
 }, 60_000);

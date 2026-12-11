@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CITY_ALIASES, cityKey } from '../src/lib/city.js';
-import { startTestDb } from './testdb.js';
+import { importAppOnApiLogin, startTestDb } from './testdb.js';
 
 // Two shops selling the same part: price notices and holds above MRP, part-number matching,
 // restocks through review, and the region and paging rules around them.
@@ -12,6 +12,7 @@ let testDb: Awaited<ReturnType<typeof startTestDb>>;
 let server: Server;
 let base: string;
 let db: typeof import('../src/db/pool.js');
+let apiPool: import('pg').Pool | undefined;
 let kanpurStore: string;
 let secondStore: string;
 let productId: string;
@@ -78,13 +79,15 @@ beforeAll(async () => {
   await db.pool.query('insert into inventory (store_id, product_id, price, stock) values ($1, $2, 950, 10)', [secondStore, productId]);
   await db.pool.query(`insert into admin_members (email, is_owner, note) values ('root-admin@dev.local', true, 'test owner')`);
 
-  const { createApp } = await import('../src/app.js');
+  const { createApp, pool: appPool } = await importAppOnApiLogin(db.pool);
+  apiPool = appPool;
   server = createApp().listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 180_000);
 
 afterAll(async () => {
   server?.close();
+  await apiPool?.end();
   await db?.pool.end();
   await testDb?.stop();
 }, 60_000);

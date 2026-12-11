@@ -3,6 +3,7 @@ import path from 'node:path';
 import type pg from 'pg';
 import { config } from '../config.js';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { asActor, asSystem, withActor } from '../db/actor.js';
 import { ormFor } from '../db/orm.js';
 import { pool, withTransaction, type Db } from '../db/pool.js';
 import { fabFiles, fabJobHistory, fabJobs, payments, stores } from '../db/schema.js';
@@ -111,6 +112,12 @@ function canView(job: JobView, viewer: ActorContext) {
 }
 
 export async function getJob(db: Db, jobId: string, viewer: ActorContext): Promise<JobView> {
+  // On the shared pool the read runs as the viewer, so the job's payment shows only to its parties.
+  if (db === pool) return withActor(viewer, (c) => getJobAs(c, jobId, viewer));
+  return getJobAs(db, jobId, viewer);
+}
+
+async function getJobAs(db: Db, jobId: string, viewer: ActorContext): Promise<JobView> {
   const { rows } = await db.query<JobView>(`${JOB_SELECT} where j.id = $1`, [jobId]);
   const job = rows[0];
   if (!job || !canView(job, viewer)) throw notFound('Job not found');
@@ -129,31 +136,30 @@ export async function getJob(db: Db, jobId: string, viewer: ActorContext): Promi
 }
 
 export async function listCustomerJobs(customerId: string, limit: number) {
-  const { rows } = await pool.query<JobView>(`${JOB_SELECT} where j.customer_id = $1 order by j.created_at desc limit $2`, [
-    customerId,
-    limit,
-  ]);
+  const { rows } = await withActor({ role: 'customer', uid: customerId }, (c) =>
+    c.query<JobView>(`${JOB_SELECT} where j.customer_id = $1 order by j.created_at desc limit $2`, [customerId, limit]),
+  );
   return rows.map((j) => forViewer(j, { role: 'customer', uid: customerId }));
 }
 
 export async function listStoreJobs(storeId: string, statuses: FabStatus[] | null, limit: number) {
-  const { rows } = await pool.query<JobView>(
+  const { rows } = await withActor({ role: 'vendor', uid: null, storeId }, (c) => c.query<JobView>(
     `${JOB_SELECT} where j.store_id = $1 and ($2::fab_job_status[] is null or j.status = any($2))
       order by j.created_at desc limit $3`,
     [storeId, statuses, limit],
-  );
+  ));
   return rows.map((j) => forViewer(j, { role: 'vendor', uid: null, storeId }));
 }
 
 /** `cities` is an admin's lower-cased region list; null means every city. */
 export async function listAllJobs(statuses: FabStatus[] | null, limit: number, cities: string[] | null = null) {
-  const { rows } = await pool.query<JobView>(
+  const { rows } = await withActor({ role: 'admin', uid: null }, (c) => c.query<JobView>(
     `${JOB_SELECT}
       where ($1::fab_job_status[] is null or j.status = any($1))
         and ($3::text[] is null or sb_city_key(s.city) = any($3))
       order by j.created_at desc limit $2`,
     [statuses, limit, cities],
-  );
+  ));
   return rows.map((j) => forViewer(j, { role: 'admin', uid: null }));
 }
 
@@ -323,7 +329,7 @@ export async function quoteJob(input: QuoteInput) {
 }
 
 async function jobPayment(jobId: string) {
-  const [payment] = await ormFor(pool)
+  const [payment] = await asSystem((c) => ormFor(c)
     .select({
       provider: payments.provider,
       providerOrderId: payments.providerOrderId,
@@ -331,7 +337,7 @@ async function jobPayment(jobId: string) {
       status: payments.status,
     })
     .from(payments)
-    .where(eq(payments.fabJobId, jobId));
+    .where(eq(payments.fabJobId, jobId)));
   return (
     payment && { ...payment, currency: 'INR', keyId: payment.provider === 'razorpay' ? (config.RAZORPAY_KEY_ID ?? null) : null }
   );
@@ -367,10 +373,10 @@ export async function acceptQuote(jobId: string, customerId: string) {
       const amountPaise = toPaise(grandTotal);
       const providerOrderId =
         config.paymentsMode === 'razorpay' ? (await createProviderOrder(jobId, amountPaise)).providerOrderId : `mock_fab_${jobId}`;
-      await ormFor(pool)
+      await asSystem((c) => ormFor(c)
         .insert(payments)
         .values({ fabJobId: jobId, provider: config.paymentsMode, providerOrderId, amountPaise })
-        .onConflictDoNothing({ target: payments.fabJobId });
+        .onConflictDoNothing({ target: payments.fabJobId }));
     } catch (err) {
       logger.error({ err, jobId }, 'could not create payment for fabrication job');
       throw new HttpError(502, 'payment_unavailable', 'Payments are temporarily unavailable. Please try again.');
@@ -413,6 +419,7 @@ const FAB_OTP_MAX_ATTEMPTS = 5;
 
 export async function transitionJob(input: JobTransitionInput, db?: pg.PoolClient) {
   const run = async (c: pg.PoolClient) => {
+    await asActor(c, input.actor);
     const { rows } = await c.query(
       `select j.id, j.status, j.customer_id, j.store_id, j.handover_otp,
               (j.handover_otp is not null and j.handover_otp_expires_at > now()) as otp_live,

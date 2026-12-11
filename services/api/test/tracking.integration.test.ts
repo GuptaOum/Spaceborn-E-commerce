@@ -1,7 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startTestDb } from './testdb.js';
+import { importAppOnApiLogin, startTestDb } from './testdb.js';
 
 // Live delivery tracking: the store's own rider shares a position, the customer's stream shows it.
 // Plus the vendor's "demand nearby" view of unmet copilot searches.
@@ -10,6 +10,7 @@ let testDb: Awaited<ReturnType<typeof startTestDb>>;
 let server: Server;
 let base: string;
 let db: typeof import('../src/db/pool.js');
+let apiPool: import('pg').Pool | undefined;
 let bengaluruStore: string;
 let puneStore: string;
 let productId: string;
@@ -109,13 +110,15 @@ beforeAll(async () => {
   ]);
   productId = product.rows[0]!.product_id;
 
-  const { createApp } = await import('../src/app.js');
+  const { createApp, pool: appPool } = await importAppOnApiLogin(db.pool);
+  apiPool = appPool;
   server = createApp().listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 180_000);
 
 afterAll(async () => {
   server?.close();
+  await apiPool?.end();
   await db?.pool.end();
   await testDb?.stop();
 }, 60_000);

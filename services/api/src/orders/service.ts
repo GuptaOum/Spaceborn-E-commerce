@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type pg from 'pg';
 import { config } from '../config.js';
 import { and, asc, eq, inArray, lt, ne, or, sql } from 'drizzle-orm';
-import { asActor, withActor } from '../db/actor.js';
+import { asActor, asSystem, SYSTEM, withActor } from '../db/actor.js';
 import { ormFor } from '../db/orm.js';
 import { pool, withTransaction, type Db } from '../db/pool.js';
 import { checkouts, orderItems, orders, orderStatusHistory, payments, stores } from '../db/schema.js';
@@ -81,11 +81,9 @@ const withoutStore = (order: OrderView): OrderView => {
 };
 
 export async function getOrder(db: Db, orderId: string, viewer: ActorContext): Promise<OrderView> {
-  // A customer or vendor read on the shared pool runs under their identity, so row-level security
-  // also keeps other people's orders out. Inside a caller's transaction, the caller set it already.
-  if (db === pool && (viewer.role === 'customer' || viewer.role === 'vendor')) {
-    return withActor(viewer, (c) => getOrderAs(c, orderId, viewer));
-  }
+  // A read on the shared pool runs under the viewer's identity, so row-level security also keeps
+  // other people's orders out. Inside a caller's transaction, the caller set it already.
+  if (db === pool) return withActor(viewer, (c) => getOrderAs(c, orderId, viewer));
   return getOrderAs(db, orderId, viewer);
 }
 
@@ -145,23 +143,23 @@ export async function listStoreOrders(storeId: string, statuses: OrderStatus[] |
 
 /** `cities` is an admin's region list (see cityKey); null means every city. */
 export async function listAllOrders(statuses: OrderStatus[] | null, limit: number, cities: string[] | null = null, offset = 0) {
-  const { rows } = await pool.query<OrderView>(
+  const { rows } = await withActor({ role: 'admin', uid: null }, (c) => c.query<OrderView>(
     `${ORDER_SELECT}
       where ($1::order_status[] is null or o.status = any($1))
         and ($3::text[] is null or sb_city_key(s.city) = any($3))
       order by o.created_at desc, o.id desc limit $2 offset $4`,
     [statuses, limit, cities, offset],
-  );
+  ));
   return rows.map(withoutOtp);
 }
 
 /** The city an order's store sits in, or null when the order does not exist. */
 export async function orderCity(orderId: string): Promise<string | null> {
-  const [row] = await ormFor(pool)
+  const [row] = await asSystem((c) => ormFor(c)
     .select({ city: stores.city })
     .from(orders)
     .innerJoin(stores, eq(stores.id, orders.storeId))
-    .where(eq(orders.id, orderId));
+    .where(eq(orders.id, orderId)));
   return row?.city ?? null;
 }
 
@@ -195,7 +193,7 @@ function mergeLines(items: PlaceOrderInput['items']) {
 
 export async function checkoutPayload(orderId: string, customerId: string) {
   const order = await getOrder(pool, orderId, { role: 'customer', uid: customerId });
-  const [payment] = await ormFor(pool)
+  const [payment] = await withActor({ role: 'customer', uid: customerId }, (c) => ormFor(c)
     .select({
       provider: payments.provider,
       providerOrderId: payments.providerOrderId,
@@ -208,7 +206,7 @@ export async function checkoutPayload(orderId: string, customerId: string) {
         eq(payments.orderId, orderId),
         eq(payments.checkoutId, sql`(select ${orders.checkoutId} from ${orders} where ${orders.id} = ${orderId})`),
       ),
-    );
+    ));
   return {
     order,
     payment: payment && {
@@ -349,7 +347,10 @@ const sameAddress = (a: DeliveryAddress, b: DeliveryAddress) =>
 // A key stands for one cart sent to one address. Replaying it with a different body would hand back
 // a payment for the old checkout, so the caller is refused and must start again with a new key.
 async function findByKey(input: PlaceOrderInput, quantities: Map<string, number>): Promise<string | null> {
-  const orm = ormFor(pool);
+  return withActor({ role: 'customer', uid: input.customerId }, (c) => findByKeyAs(ormFor(c), input, quantities));
+}
+
+async function findByKeyAs(orm: ReturnType<typeof ormFor>, input: PlaceOrderInput, quantities: Map<string, number>): Promise<string | null> {
   const [first] = await orm
     .select({ id: orders.id, checkoutId: orders.checkoutId, deliveryAddress: orders.deliveryAddress })
     .from(orders)
@@ -389,7 +390,7 @@ export async function placeOrder(input: PlaceOrderInput) {
   let grandTotal: number;
   let checkoutId: string | null = null;
   try {
-    ({ orderId, grandTotal, checkoutId } = await withTransaction(async (c) => {
+    ({ orderId, grandTotal, checkoutId } = await withActor({ role: 'customer', uid: input.customerId }, async (c) => {
       // Serialise one customer's placements so the open-checkout count below cannot be raced.
       await c.query(`select pg_advisory_xact_lock(hashtext('checkout'), hashtext($1))`, [input.customerId]);
       const open = await c.query<{ n: number }>(
@@ -462,20 +463,20 @@ export async function placeOrder(input: PlaceOrderInput) {
     const amountPaise = toPaise(grandTotal);
     const providerOrderId =
       config.paymentsMode === 'razorpay' ? (await createProviderOrder(orderId, amountPaise)).providerOrderId : `mock_${orderId}`;
-    await ormFor(pool).insert(payments).values({
+    await asSystem((c) => ormFor(c).insert(payments).values({
       orderId: checkoutId ? null : orderId,
       checkoutId,
       provider: config.paymentsMode,
       providerOrderId,
       amountPaise,
-    });
+    }));
   } catch (err) {
     logger.error({ err, orderId, checkoutId }, 'payment initialisation failed, releasing stock');
     const related = checkoutId
-      ? await ormFor(pool).select({ id: orders.id }).from(orders).where(eq(orders.checkoutId, checkoutId))
+      ? await asSystem((c) => ormFor(c).select({ id: orders.id }).from(orders).where(eq(orders.checkoutId, checkoutId)))
       : [{ id: orderId }];
     for (const row of related) {
-      await transitionOrder({ orderId: row.id, to: 'cancelled', actor: { role: 'system', uid: null }, reason: 'Payment could not be started' });
+      await transitionOrder({ orderId: row.id, to: 'cancelled', actor: SYSTEM, reason: 'Payment could not be started' });
     }
     throw new HttpError(502, 'payment_unavailable', 'Payments are temporarily unavailable. Please try again.');
   }
@@ -531,7 +532,7 @@ async function refundDuplicateCapture(
 }
 
 export async function markPaid(providerOrderId: string, providerPaymentId: string) {
-  return withTransaction(async (c) => {
+  return asSystem(async (c) => {
     const [target] = await ormFor(c)
       .select({ orderId: payments.orderId, fabJobId: payments.fabJobId, checkoutId: payments.checkoutId })
       .from(payments)
@@ -611,10 +612,10 @@ export async function markPaid(providerOrderId: string, providerPaymentId: strin
 }
 
 export async function markPaymentFailed(providerOrderId: string) {
-  await ormFor(pool)
+  await asSystem((c) => ormFor(c)
     .update(payments)
     .set({ status: 'failed' })
-    .where(and(eq(payments.providerOrderId, providerOrderId), eq(payments.status, 'created')));
+    .where(and(eq(payments.providerOrderId, providerOrderId), eq(payments.status, 'created'))));
 }
 
 export interface TransitionInput {
@@ -719,6 +720,7 @@ export async function transitionOrder(input: TransitionInput, db?: pg.PoolClient
     return { kind: 'ok' as const, id: order.id as string };
   };
 
+  // run names the actor itself, first thing in the transaction.
   const result = db ? await run(db) : await withTransaction(run);
   if (result.kind === 'mismatch') {
     throw forbidden(
@@ -805,7 +807,7 @@ export async function requestHandoverOtp(orderId: string, actor: ActorContext): 
 }
 
 async function expireReservationsInTx(batchSize = 50): Promise<number> {
-  return withTransaction(async (c) => {
+  return asSystem(async (c) => {
     const due = await c.query<{ id: string }>(
       `select id from orders
         where status = 'pending_payment' and reserved_until < now()
@@ -872,19 +874,19 @@ export async function cancelForCustomer(orderId: string, customerId: string, rea
 // A paid order the shop has not accepted in time is cancelled and refunded, and the shop is taken
 // offline: nobody is watching its Seller Hub, so the next orders would wait the same way.
 export async function cancelUnaccepted(batchSize = 20): Promise<number> {
-  const rows = await ormFor(pool)
+  const rows = await asSystem((c) => ormFor(c)
     .select({ id: orders.id, storeId: orders.storeId })
     .from(orders)
     .where(and(eq(orders.status, 'placed'), lt(orders.placedAt, sql`now() - make_interval(mins => ${config.ORDER_ACCEPT_MINUTES})`)))
     .orderBy(asc(orders.placedAt))
-    .limit(batchSize);
+    .limit(batchSize));
   let cancelled = 0;
   for (const row of rows) {
     try {
       await transitionOrder({
         orderId: row.id,
         to: 'cancelled',
-        actor: { role: 'system', uid: null },
+        actor: SYSTEM,
         reason: `The shop did not confirm your order within ${config.ORDER_ACCEPT_MINUTES} minutes. You are refunded in full.`,
       });
     } catch (err) {
@@ -906,7 +908,7 @@ export async function cancelUnaccepted(batchSize = 20): Promise<number> {
 // customer is sent back to place the order again.
 export async function checkoutStillPayable(orderId: string): Promise<boolean> {
   // Any other delivery of the same checkout that left pending_payment.
-  const [broken] = await ormFor(pool)
+  const [broken] = await asSystem((c) => ormFor(c)
     .select({ id: orders.id })
     .from(orders)
     .where(
@@ -915,6 +917,6 @@ export async function checkoutStillPayable(orderId: string): Promise<boolean> {
         ne(orders.status, 'pending_payment'),
       ),
     )
-    .limit(1);
+    .limit(1));
   return !broken;
 }

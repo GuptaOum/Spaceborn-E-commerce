@@ -86,13 +86,18 @@ async function publicTables(c: pg.PoolClient) {
   return rows.map((r) => r.name);
 }
 
-async function grantApp(c: pg.PoolClient, role: string) {
+/**
+ * Row access for a service that reads and writes the app's tables. `system` decides what a connection
+ * that names no actor gets on orders and payments (migration 024): the worker and consumers run as
+ * the system, while the API's request login sees nothing until code names a customer, a store, an
+ * admin or the system itself.
+ */
+async function grantApp(c: pg.PoolClient, role: string, system: boolean) {
   const r = c.escapeIdentifier(role);
   await c.query(`grant select, insert, update, delete on all tables in schema public to ${r}`);
   await c.query(`grant usage, select, update on all sequences in schema public to ${r}`);
   await c.query(`revoke all on table schema_migrations from ${r}`);
-  // Without an actor this login runs as the system (migration 024); every other login sees no orders.
-  await c.query(`grant app_system to ${r}`);
+  await c.query(`${system ? 'grant' : 'revoke'} app_system ${system ? 'to' : 'from'} ${r}`);
   await allowRows(c, role, (await publicTables(c)).filter((t) => t !== 'schema_migrations'));
 }
 
@@ -113,13 +118,23 @@ async function grantCad(c: pg.PoolClient, role: string) {
  */
 export async function ensureServiceLogins(c: pg.PoolClient) {
   const app = fromEnv('DB_APP_USER', 'DB_APP_PASSWORD');
+  const api = fromEnv('DB_API_USER', 'DB_API_PASSWORD');
   const cad = fromEnv('DB_CAD_USER', 'DB_CAD_PASSWORD');
-  if (!app && !cad) return;
+  if (!app && !api && !cad) return;
+  if (api && app && api.role === app.role) throw new Error('DB_API_USER must differ from DB_APP_USER');
   await c.query('begin');
   try {
+    // Migration 024 creates it; a database migrated before that still needs it for the grants below.
+    await c.query(`do $$ begin
+      if not exists (select 1 from pg_roles where rolname = 'app_system') then create role app_system nologin; end if;
+    end $$`);
     if (app) {
       await upsertRole(c, app);
-      await grantApp(c, app.role);
+      await grantApp(c, app.role, true);
+    }
+    if (api) {
+      await upsertRole(c, api);
+      await grantApp(c, api.role, false);
     }
     if (cad) {
       await upsertRole(c, cad);
@@ -130,5 +145,5 @@ export async function ensureServiceLogins(c: pg.PoolClient) {
     await c.query('rollback');
     throw err;
   }
-  logger.info({ roles: [app?.role, cad?.role].filter(Boolean) }, 'service logins up to date');
+  logger.info({ roles: [app?.role, api?.role, cad?.role].filter(Boolean) }, 'service logins up to date');
 }

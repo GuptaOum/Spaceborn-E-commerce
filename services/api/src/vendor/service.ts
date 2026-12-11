@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, ilike, inArray, notExists, or, sql, type SQL } from 'drizzle-orm';
-import { db } from '../db/orm.js';
+import { withActor } from '../db/actor.js';
+import { db, ormFor } from '../db/orm.js';
 import { pool } from '../db/pool.js';
 import { fabJobs, inventory, orderItems, orders, products, serviceListings, storeMessages, stores } from '../db/schema.js';
 import { distanceSql } from '../lib/geo.js';
@@ -125,9 +126,13 @@ export async function updateStoreSettings(
   return store;
 }
 
+/** Runs a Seller Hub query as the store, so order rows are limited to its own (migration 018). */
+const asStore = <T>(storeId: string, fn: (orm: ReturnType<typeof ormFor>) => Promise<T>) =>
+  withActor({ role: 'vendor', uid: null, storeId }, (c) => fn(ormFor(c)));
+
 export async function storeSummary(storeId: string) {
   const deliveredToday = sql`${orders.status} = 'delivered' and ${orders.deliveredAt} >= date_trunc('day', now())`;
-  const [row] = await db
+  const [row] = await asStore(storeId, (db) => db
     .select({
       awaitingAcceptance: sql<number>`count(*) filter (where ${orders.status} = 'placed')`.mapWith(Number),
       inProgress: sql<number>`count(*) filter (where ${inArray(orders.status, ['accepted', 'packing', 'ready_for_pickup', 'out_for_delivery'])})`.mapWith(Number),
@@ -141,7 +146,7 @@ export async function storeSummary(storeId: string) {
         where ${fabJobs.storeId} = ${storeId} and ${fabJobs.status} in ('in_production', 'ready', 'out_for_delivery'))`.mapWith(Number),
     })
     .from(orders)
-    .where(eq(orders.storeId, storeId));
+    .where(eq(orders.storeId, storeId)));
   return row!;
 }
 
@@ -157,7 +162,7 @@ const unitsIn = (statusFilter: SQL) => sql<number>`(select coalesce(sum(${orderI
      and ${statusFilter})`;
 
 export async function listInventory(storeId: string, search: string | null, limit: number, offset: number) {
-  return db
+  return asStore(storeId, (db) => db
     .select({
       productId: products.id,
       sku: products.sku,
@@ -179,7 +184,7 @@ export async function listInventory(storeId: string, search: string | null, limi
     .where(and(eq(inventory.storeId, storeId), matches(search)))
     .orderBy(asc(inventory.stock), asc(products.name))
     .limit(limit)
-    .offset(offset);
+    .offset(offset));
 }
 
 /** Active catalog products this store does not stock yet. */
@@ -295,11 +300,11 @@ export async function insertInventoryRow(storeId: string, productId: string, pri
 
 /** Units of this product in the store's open orders, which still count against the row. */
 export async function unitsInOpenOrders(storeId: string, productId: string): Promise<number> {
-  const [row] = await db
+  const [row] = await asStore(storeId, (db) => db
     .select({ n: sql<number>`count(*)::int` })
     .from(orderItems)
     .innerJoin(orders, eq(orders.id, orderItems.orderId))
-    .where(and(eq(orders.storeId, storeId), eq(orderItems.productId, productId), inArray(orders.status, [...HOLDS_STOCK])));
+    .where(and(eq(orders.storeId, storeId), eq(orderItems.productId, productId), inArray(orders.status, [...HOLDS_STOCK]))));
   return row?.n ?? 0;
 }
 
