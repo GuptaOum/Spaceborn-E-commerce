@@ -1,0 +1,76 @@
+# Fixes
+
+Commits after the audited `050b08b` on `main`, oldest first. Numbers refer to [FINDINGS.md](FINDINGS.md).
+
+## infra: call Bedrock in a configurable region and keep CloudFront off by default
+
+- `bedrock_region` (default `us-west-2`), because ap-south-1 has no on-demand quota for the models used.
+- `enable_cloudfront` defaults to `false` until the account is verified for CloudFront. With it off the
+  API trusts one proxy hop, which matches the direct ALB path, so finding 2 does not apply.
+
+## infra: ECS Exec off by default, API only reachable through CloudFront when it is on, expire deleted uploads
+
+- **#1** `enable_ecs_exec` (default `false`) gates both the services' Exec flag and the IAM policy
+  for the Exec channel.
+- **#2** When CloudFront is on, it sends a random secret header to the ALB, the ALB forwards `/v1`
+  only when the header matches, and any other `/v1` request gets a 403.
+- Uploads bucket: noncurrent versions expire after 30 days, expired delete markers are removed,
+  unfinished multipart uploads are aborted after 7 days, and non-TLS requests are denied.
+
+## fix(api): bound public search, product views, unpaid checkouts, uploads, image decode, live streams and CAD worker crashes
+
+- **#9** Guest search is limited to 30 a minute and 300 an hour per client when it has a query or a
+  price filter; product reads are limited to 120 a minute. The copilot's own calls carry the internal
+  token and skip the per-IP limits.
+- **#16** A product view counts once per viewer and product every 10 minutes, and at most 60 an hour
+  per viewer.
+- **#10** At most 3 unpaid checkouts per customer at a time (409 `too_many_open_checkouts`), enforced
+  under a per-customer advisory lock, plus a daily cap of 30 checkouts.
+- **#11** Uploads draw from a 192 MB in-memory budget per task, 2 at a time per user, and need a
+  `Content-Length`; each customer may keep 500 MB a day of files not yet attached to a job.
+- **#12** Product images: only known formats, checked from metadata before decoding, at most 50
+  megapixels, 2 decodes at a time per store and 8 per task.
+- **#14 #15** Tracking streams: 5 per customer and 400 per task. Alert streams: 10 per store and 1000
+  per task.
+- **#13** 3MF archives are limited to 128 MiB uncompressed and 1000 object references. A Redis
+  marker counts worker crashes per file, so a file that kills the worker twice is failed instead of
+  being redelivered forever.
+- Malformed `X-File-Name` encodings return 400 instead of 500.
+
+## fix(api): demand signals need 3 distinct customers and only typed terms, hide trending scores, email only verified addresses, admin MPN not overwritten, inventory edits respect admin holds
+
+- **#3 #4** A demand signal is shown to vendors only once 3 different people (signed-in users or IP
+  addresses, stored as salted hashes) searched for it. Only words the customer actually typed count,
+  and terms that look like phone numbers, URLs, order numbers or sentences are dropped. Old signals
+  are pruned after 30 days. Migration `022`.
+- **#5** The trending response no longer carries the score, only the order.
+- **#6** Emails go only to addresses Firebase marks as verified (`users.email_verified`, migration `023`).
+- **#7** A submission merge fills a product's part number only when the admin is global and the
+  product has none.
+- **#8** A vendor's inventory update fails with a conflict if an admin hold changed since the vendor
+  read the row.
+
+## test(api): fix integration tests broken by the checkout cap and demand threshold
+
+- Checkout tests use one customer per scenario, and a new test covers the open-checkout cap.
+- The vendor demand test seeds distinct requesters and checks that a two-person search stays hidden.
+- The double-payment test finds the payment through the order's checkout, where it is recorded.
+
+## security: authenticate Kafka and Redis, give each service its own database login
+
+- **Kafka (MSK):** clients sign in with their IAM task role on port 9098, and unauthenticated access
+  is off. The backend role may only use `spaceborn.*` topics and `spaceborn-*` consumer groups; the
+  CAD worker has no Kafka permissions at all.
+- **Redis:** an AUTH token is required. Tasks read the full URL from Secrets Manager.
+- **Postgres:**
+  - `spaceborn_app` (API, worker, consumers) reads and writes rows but cannot change the schema or the
+    migration record.
+  - `spaceborn_cad` (CAD worker) only reads the job tables and writes `fab_file_analysis`.
+  - The migrate task keeps the master login and creates or updates both roles, their grants and
+    row policies after every run. It sends SCRAM verifiers, so passwords never reach the server log.
+  - Because the app login is no longer the table owner, the row-level security policies on orders and
+    payments (migration 018) now actually filter its queries.
+- **Deploys:** `ops/spaceborn.sh deploy` runs migrations before the services move to the new task
+  definitions, `up` restarts the services after migrating, and `kafka-attach` also updates an
+  existing cluster.
+- Python bytecode is ignored, and `bastion.tf` is formatted.
