@@ -91,6 +91,8 @@ async function grantApp(c: pg.PoolClient, role: string) {
   await c.query(`grant select, insert, update, delete on all tables in schema public to ${r}`);
   await c.query(`grant usage, select, update on all sequences in schema public to ${r}`);
   await c.query(`revoke all on table schema_migrations from ${r}`);
+  // Without an actor this login runs as the system (migration 024); every other login sees no orders.
+  await c.query(`grant app_system to ${r}`);
   await allowRows(c, role, (await publicTables(c)).filter((t) => t !== 'schema_migrations'));
 }
 

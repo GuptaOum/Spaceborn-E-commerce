@@ -26,7 +26,7 @@ A source review of the AWS production stack and the services it runs, followed b
   - `terraform validate` on both stacks, and `terraform fmt` clean.
   - `tsc --noEmit` for every workspace.
   - The full API test suite on CodeBuild (`ops/spaceborn.sh test`) against a throwaway pgvector
-    Postgres: 20 files, 184 tests, all passing (21 files, 186 tests after the handoff fixes). This includes new tests for the database logins,
+    Postgres: 20 files, 184 tests, all passing (21 files, 188 tests after the handoff fixes). This includes new tests for the database logins,
     the open-checkout cap and the demand-signal threshold.
   - `py_compile` on the CAD worker and copilot.
 - The only AWS resources created for this work are the CodeBuild project, its IAM role, build bucket

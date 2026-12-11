@@ -68,12 +68,10 @@ None of these has a demonstrated exploit. Grouped by area.
 - Migrations are tracked by name only; add a checksum so edited migrations are noticed.
 
 **API**
-- Row-level security on orders treats a connection that names no actor as the system, with full
-  access. Failing closed is not a one-line change: the API, worker and consumer share one database
-  login, and webhooks, admin screens, the worker, the consumers and the seeds all rely on "no actor
-  means system". Plan: have every one of those paths set `app.role = 'system'` explicitly (one helper
-  in `src/db/actor.ts`), then make `app_role()` default to `'none'`, with the integration suite run
-  in between to find any path that was missed.
+- Orders row-level security now fails closed for any login outside `app_system` (migration 024).
+  The shared API, worker and consumer login is still in it, so a customer or vendor code path that
+  forgets `withActor` would still see every order. Closing that needs a separate login for request
+  handling, with system jobs (webhooks, admin screens, worker, consumers) on the `app_system` login.
 - The role upsert in `syncUser` can race an admin approval.
 - `grant-admin.ts` writes a role that no longer grants anything; make it write `admin_members`.
 - `POST /v1/catalog/resolve` and product offers reveal per-shop stock, addresses and fine distances;

@@ -89,6 +89,14 @@ Commits after the audited `050b08b` on `main`, oldest first. Numbers refer to [F
   `remotePatterns` wildcard is gone (no app uses `next/image` for arbitrary hosts).
 - GitHub Actions runs with a read-only token, and its actions are pinned to commit SHAs.
 - `docker-compose.yml` publishes Redis and Kafka on 127.0.0.1 only.
-- Not done: orders row-level security failing closed. It needs every system path marked first; the
-  plan is in [PENDING.md](PENDING.md).
+
+## security: orders row-level security fails closed
+
+- Migration `024_rls_fail_closed.sql`: with no actor named, `app_role()` is now `'none'` (no orders,
+  no payments) unless the login is a member of the new `app_system` role. The migration login and the
+  API/worker/consumer login (`src/db/logins.ts`) are granted it, so the app behaves as before; any
+  other login, such as a new service, a reporting tool or a manual session, sees nothing.
+- Tests in `rls.integration.test.ts`: a login outside `app_system` sees no orders or payments, and the
+  same login sees them once granted `app_system`.
+- What remains is in [PENDING.md](PENDING.md): a separate login for request handling.
 

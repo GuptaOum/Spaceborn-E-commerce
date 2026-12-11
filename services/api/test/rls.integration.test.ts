@@ -123,6 +123,30 @@ describe('row-level security on orders and payments', () => {
     expect(all.rows.map((r) => r.id)).toEqual(expect.arrayContaining([orderA, orderB]));
   });
 
+  it('gives a login outside app_system nothing when it names no actor', async () => {
+    const seen = await db.withTransaction(async (c) => {
+      await c.query('set local role rls_app');
+      return {
+        orders: (await c.query('select id from orders')).rowCount,
+        payments: (await c.query('select id from payments')).rowCount,
+      };
+    });
+    expect(seen).toEqual({ orders: 0, payments: 0 });
+  });
+
+  it('keeps the system fallback for a login granted app_system', async () => {
+    await db.pool.query('grant app_system to rls_app');
+    try {
+      const seen = await db.withTransaction(async (c) => {
+        await c.query('set local role rls_app');
+        return (await c.query<{ id: string }>('select id from orders')).rows.map((r) => r.id);
+      });
+      expect(seen).toEqual(expect.arrayContaining([orderA, orderB]));
+    } finally {
+      await db.pool.query('revoke app_system from rls_app');
+    }
+  });
+
   it('still lets each customer read their own order through the API', async () => {
     const res = await fetch(`${base}/v1/orders/${orderA}`, { headers: { Authorization: 'Dev rls-b:customer' } });
     expect(res.status).toBe(404);
