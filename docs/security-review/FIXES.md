@@ -234,3 +234,16 @@ From PENDING.md section 5, API:
   refused. Not checked: a signed build, since the key is created on the next apply.
 - CodeBuild: 22 files, 204 tests passing. `terraform fmt` and `validate` pass.
 
+## feat: Gemini as the shopping assistant's model
+
+- `copilot_provider` (default `gemini`) picks where the copilot's model runs; `bedrock` stays available.
+  New accounts have no usable Bedrock chat quota: every chat model tried returned a throttling error.
+- The API key lives in its own secret, `spaceborn-prod/gemini-key`, stored with `ops/spaceborn.sh
+  gemini-key` (hidden prompt, never on a command line). Terraform only creates a placeholder and only
+  the ECS execution role can read it. Without a key the copilot uses Bedrock.
+- The key is sent in a header, not the URL, and is left out of the settings' printed form.
+- With Gemini, the chat message, recent turns, cart and area, and the results of the tools the model
+  calls (orders included, when asked) go to Google. On Google's free tier that content may be used to
+  improve its products; on the paid tier it is not. Use a paid key before real customers use it.
+- `ops/spaceborn.sh test` now runs the copilot's tests too: 30 passing, with a full tool-call round
+  against a local stand-in for Google's API. Not checked: a live call, which needs the key.

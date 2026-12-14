@@ -161,6 +161,22 @@ variable "bedrock_region" {
   default     = "us-west-2"
 }
 
+variable "copilot_provider" {
+  type        = string
+  description = "Where the shopping copilot's language model runs: gemini (Google's API, customer messages leave AWS) or bedrock. Gemini needs a key stored with `ops/spaceborn.sh gemini-key`; without one the copilot uses Bedrock."
+  default     = "gemini"
+  validation {
+    condition     = contains(["gemini", "bedrock"], var.copilot_provider)
+    error_message = "copilot_provider must be gemini or bedrock."
+  }
+}
+
+variable "gemini_model_id" {
+  type        = string
+  description = "Gemini model the copilot uses when copilot_provider is gemini."
+  default     = "gemini-3.5-flash-lite"
+}
+
 variable "copilot_model_id" {
   type        = string
   description = "Bedrock model or inference profile the shopping copilot uses (Converse API with tool use)."

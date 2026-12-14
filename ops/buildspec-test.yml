@@ -1,6 +1,6 @@
 version: 0.2
 
-# Runs the API test suite, integration tests included, on CodeBuild against a throwaway
+# Runs the API test suite, integration tests included, and the copilot's tests on CodeBuild against a throwaway
 # pgvector container, so nothing heavy runs on a developer machine. Started by `ops/spaceborn.sh test`.
 
 phases:
@@ -15,3 +15,10 @@ phases:
       - for i in $(seq 1 30); do docker exec testpg pg_isready -U spaceborn && break; sleep 2; done
       - npm run typecheck
       - TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=54329 npm test -w @spaceborn/api
+      # The same base image and locked packages the copilot ships with.
+      - |
+        docker run --rm -v "$PWD/services/copilot:/src:ro" python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 sh -c '
+          cp -r /src /work && cd /work &&
+          pip install -q --disable-pip-version-check --root-user-action=ignore -r requirements.lock &&
+          pip install -q --disable-pip-version-check --root-user-action=ignore -c requirements.lock -r requirements-dev.txt &&
+          python -m pytest -q -W ignore -p no:cacheprovider'

@@ -94,7 +94,7 @@ flowchart TD
 | Connection pool | RDS Proxy | Shares a small set of warm database connections across every API and worker task, and rides out a Multi-AZ failover. Migrations connect directly. Switch: `enable_rds_proxy`. |
 | Cache | ElastiCache Redis | Catalog cache, rate limits and the Celery queue for CAD jobs. Encrypted in transit (`rediss://`) and at rest. |
 | Worker | Outbox poller | Sends handover codes through SES and makes Razorpay refunds, outside the checkout request. |
-| AI | Copilot and CAD worker | The copilot answers product questions; the CAD worker measures an uploaded file and suggests a price the maker confirms. |
+| AI | Copilot and CAD worker | The copilot answers product questions with Gemini or Amazon Bedrock (`copilot_provider`; the Gemini key is stored with `ops/spaceborn.sh gemini-key`); the CAD worker measures an uploaded file and suggests a price the maker confirms. |
 
 ## How the backend is built
 

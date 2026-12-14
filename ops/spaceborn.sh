@@ -35,6 +35,8 @@
 #                      then show how far the API scaled out. Watch it on the dashboard_url output.
 #   secrets            Prompt for the Firebase service account file and Razorpay keys and store them in
 #                      Secrets Manager. Values are typed into this terminal only and never echoed.
+#   gemini-key         Prompt for the Gemini API key the shopping assistant uses and store it the same way.
+#                      Works while the stack is down; a running assistant restarts on the new key.
 #
 # AWS credentials come from AWS_PROFILE, defaulting to aws_profile in terraform/terraform.tfvars.
 set -euo pipefail
@@ -775,6 +777,37 @@ with open(os.environ["OUT"], "w", encoding="utf-8") as out:
   ok "Stored in $CLUSTER/app. You can delete $sa_file now."
 }
 
+cmd_gemini_key() {
+  local key secret_dir secret_file name="$CLUSTER/gemini-key" deleted
+  echo "Paste the Gemini API key (from aistudio.google.com/apikey) and press Enter (it stays hidden):"
+  read -r -s key; echo
+  key="${key//[[:space:]]/}"
+  [[ ${#key} -ge 20 ]] || die "That does not look like an API key."
+  secret_dir="$(umask 077 && mktemp -d)"
+  secret_file="$secret_dir/key"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$secret_dir'" RETURN
+  printf '%s' "$key" >"$secret_file"
+  if deleted="$(aws_ secretsmanager describe-secret --secret-id "$name" --query DeletedDate --output text 2>/dev/null)"; then
+    # A destroyed stack leaves the secret waiting to be deleted.
+    [[ "$deleted" == "None" ]] || aws_ secretsmanager restore-secret --secret-id "$name" >/dev/null
+    aws_ secretsmanager put-secret-value --secret-id "$name" \
+      --secret-string "file://$(native_path "$secret_file")" --query VersionId --output text >/dev/null
+  else
+    # Not created yet: the next up or deploy takes this secret over (see adopt_secrets).
+    aws_ secretsmanager create-secret --name "$name" --description "Gemini API key the copilot uses" \
+      --secret-string "file://$(native_path "$secret_file")" --query VersionId --output text >/dev/null
+  fi
+  ok "Stored in $name."
+  if [[ "$(aws_ ecs describe-services --cluster "$CLUSTER" --services copilot --query 'services[0].status' --output text 2>/dev/null || true)" == "ACTIVE" ]]; then
+    aws_ ecs update-service --cluster "$CLUSTER" --service copilot --force-new-deployment \
+      --query 'service.serviceName' --output text >/dev/null
+    ok "Restarting the assistant on the new key."
+  else
+    info "The stack is down; the assistant uses the key from the next up."
+  fi
+}
+
 case "${1:-}" in
   bootstrap) cmd_bootstrap ;;
   up) cmd_up "${2:-}" ;;
@@ -791,6 +824,7 @@ case "${1:-}" in
   destroy) cmd_destroy "${2:-}" ;;
   tunnel) cmd_tunnel "${2:-admin}" ;;
   secrets) cmd_secrets "${2:-}" ;;
+  gemini-key) cmd_gemini_key ;;
   test) cmd_test ;;
   loadtest) cmd_loadtest "${2:-}" ;;
   -h | --help | help) usage 0 ;;

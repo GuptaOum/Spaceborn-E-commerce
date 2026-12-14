@@ -1,4 +1,4 @@
-# Copilot (FastAPI + LangGraph on Bedrock), Kafka (Amazon MSK, three brokers), the analytics consumer and
+# Copilot (FastAPI + LangGraph on Gemini or Bedrock), Kafka (Amazon MSK, three brokers), the analytics consumer and
 # the Celery CAD worker. Internal services find each other through Cloud Map DNS: <name>.spaceborn.internal.
 
 resource "aws_service_discovery_private_dns_namespace" "internal" {
@@ -187,10 +187,27 @@ resource "aws_secretsmanager_secret_version" "copilot_token" {
   secret_string = random_password.copilot_token.result
 }
 
+# Gemini API key for the copilot. Terraform only creates the placeholder; store the real key with
+# `ops/spaceborn.sh gemini-key`. Until then the copilot uses Bedrock.
+resource "aws_secretsmanager_secret" "gemini_key" {
+  name                    = "${local.name}/gemini-key"
+  description             = "Gemini API key the copilot uses"
+  recovery_window_in_days = var.environment == "prod" ? 30 : 0
+}
+
+resource "aws_secretsmanager_secret_version" "gemini_key" {
+  secret_id     = aws_secretsmanager_secret.gemini_key.id
+  secret_string = "REPLACE_ME"
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
+}
+
 data "aws_iam_policy_document" "execution_copilot_token" {
   statement {
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.copilot_token.arn]
+    resources = [aws_secretsmanager_secret.copilot_token.arn, aws_secretsmanager_secret.gemini_key.arn]
   }
 }
 
@@ -275,11 +292,14 @@ locals {
     { name = "AWS_REGION", value = var.aws_region },
     { name = "BEDROCK_REGION", value = local.bedrock_region },
     { name = "BEDROCK_CHAT_MODEL", value = var.copilot_model_id },
+    { name = "COPILOT_PROVIDER", value = var.copilot_provider },
+    { name = "GEMINI_CHAT_MODEL", value = var.gemini_model_id },
     { name = "CATALOG_API_URL", value = "http://api.${local.internal_domain}:4000" },
   ]
 
   copilot_secrets = [
     { name = "COPILOT_TOKEN", valueFrom = aws_secretsmanager_secret.copilot_token.arn },
+    { name = "GEMINI_API_KEY", valueFrom = aws_secretsmanager_secret.gemini_key.arn },
   ]
 
   cad_worker_environment = [

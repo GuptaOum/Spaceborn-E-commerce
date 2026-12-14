@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from langchain_aws import ChatBedrockConverse
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessageChunk
+from langchain_google_genai import ChatGoogleGenerativeAI
 
 from .catalog_client import CatalogClient
 from .config import Settings, load_settings
@@ -26,7 +27,21 @@ logging.basicConfig(level=logging.INFO, format='{"level":"%(levelname)s","logger
 log = logging.getLogger("copilot")
 
 
+# Gemini counts its hidden reasoning against the output limit, so it gets room on top of the answer.
+GEMINI_THINKING_TOKENS = 1024
+
+
 def make_model(settings: Settings) -> BaseChatModel:
+    if settings.provider == "gemini":
+        # Temperature stays at the model's default, as Google advises for Gemini 3.
+        return ChatGoogleGenerativeAI(
+            model=settings.model_id,
+            api_key=settings.gemini_api_key,
+            max_tokens=settings.max_tokens + GEMINI_THINKING_TOKENS,
+            thinking_level="low",
+            timeout=30,
+            max_retries=2,
+        )
     return ChatBedrockConverse(
         model_id=settings.model_id,
         region_name=settings.bedrock_region,
@@ -42,7 +57,7 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.catalog = CatalogClient(settings.api_url, internal_token=settings.internal_token)
     app.state.model = make_model(settings)
-    log.info("copilot ready model=%s api=%s", settings.model_id, settings.api_url)
+    log.info("copilot ready provider=%s model=%s api=%s", settings.provider, settings.model_id, settings.api_url)
     try:
         yield
     finally:

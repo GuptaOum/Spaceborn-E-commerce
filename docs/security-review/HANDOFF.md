@@ -53,7 +53,9 @@ covered, then this file for how to keep going.
 `ops/spaceborn.sh test` uploads the working tree: every tracked file and every untracked file that
 `.gitignore` does not exclude. Make sure no secret file sits there un-ignored before running it.
 
-The last full run passed: 22 test files, 204 tests.
+It also runs the copilot's tests on its own base image and locked packages.
+
+The last full run passed: 22 test files, 204 tests, and 30 copilot tests.
 
 ### Recreating only the CodeBuild project
 
