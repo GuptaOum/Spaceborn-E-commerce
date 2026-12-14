@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import type { ShownProduct, Turn } from './memory.js';
+import type { CustomerProfile } from './profile.js';
 
 export interface CopilotCartLine {
   productId: string;
@@ -20,6 +21,8 @@ export interface CopilotRequest {
     userName: string | null;
     cart: CopilotCartLine[];
     recentProducts: ShownProduct[];
+    /** null for guests. */
+    profile: CustomerProfile | null;
     authorization: string | null;
   };
 }

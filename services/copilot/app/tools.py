@@ -50,6 +50,8 @@ class RequestContext:
     chat: ChatContext
     catalog: CatalogClient
     emit: Emit
+    # What the customer just typed; the only text a saved note may be taken from.
+    message: str = ""
     tool_calls: list[str] = field(default_factory=list)
     zero_result_queries: list[str] = field(default_factory=list)
     product_names: dict[str, str] = field(default_factory=dict)
@@ -69,6 +71,17 @@ def _compact(p: dict[str, Any]) -> dict[str, Any]:
         "specs": {str(k)[:40]: str(v)[:60] for k, v in list(specs.items())[:8]},
         "summary": (p.get("description") or "")[:240],
     }
+
+
+def quoted_from(note: str, message: str) -> bool:
+    """The gateway applies the same rule again (services/api/src/ai/profile.ts) and has the last word."""
+    def flat(s: str) -> str:
+        return " ".join(s.split()).lower()
+
+    words = flat(note)
+    if not 6 <= len(words) <= 160 or words not in flat(message):
+        return False
+    return not re.search(r"@|https?:|www\.", words) and not re.search(r"\d{6,}", re.sub(r"[\s.()+-]", "", words))
 
 
 def _dumps(value: Any) -> str:
@@ -218,7 +231,53 @@ def build_tools(ctx: RequestContext) -> list[BaseTool]:
         ]
         return _dumps({"orders": summary} if summary else {"orders": [], "note": "No orders yet."})
 
-    return [search_catalog, check_local_inventory, add_to_cart, navigate_to, check_cart_compatibility, get_my_orders]
+    @tool
+    async def get_recommendations() -> str:
+        """Picks for this customer from what they bought, their cart and their usual prices, plus things they
+        may want to buy again. Only in-stock products near them. Use for open requests without a product in mind."""
+        ctx.tool_calls.append("get_recommendations")
+        try:
+            picks = await ctx.catalog.recommendations(
+                chat.authorization or "", chat.lat, chat.lng, [c.productId for c in chat.cart if UUID_RE.match(c.productId)], 5
+            )
+        except NotSignedIn:
+            return "The customer's session has expired. Ask them to sign in again."
+        recommended = list(picks.get("recommended") or [])[:5]
+        again = list(picks.get("buyAgain") or [])[:3]
+        if not recommended and not again:
+            return _dumps({"results": [], "note": f"No picks in stock near {area}. Ask what they are building."})
+        remember(recommended + again)
+        await ctx.emit({"type": "products", "products": recommended + again})
+        return _dumps({
+            "recommended": [{**_compact(p), "why": str(p.get("reason") or "").replace("_", " ")} for p in recommended],
+            "buyAgain": [_compact(p) for p in again],
+            "shownToCustomerAsCards": True,
+        })
+
+    @tool
+    async def remember_detail(words: str) -> str:
+        """Keep something the customer said about their project or preferences for later conversations.
+
+        Args:
+            words: The exact words copied from the customer's latest message, e.g. "building a line follower with an ESP32".
+        """
+        ctx.tool_calls.append("remember_detail")
+        if not quoted_from(words, ctx.message):
+            return "Not saved. Copy a short phrase exactly from the customer's latest message, without contact details."
+        await ctx.emit({"type": "remember", "text": " ".join(words.split())})
+        return "Saved for next time. No need to mention it unless they asked you to remember."
+
+    @tool
+    async def forget_customer() -> str:
+        """Clear everything saved about this customer from earlier conversations. Only when they ask for it."""
+        ctx.tool_calls.append("forget_customer")
+        await ctx.emit({"type": "forget"})
+        return "Their saved notes are being cleared. Their order history stays in their account."
+
+    tools = [search_catalog, check_local_inventory, add_to_cart, navigate_to, check_cart_compatibility, get_my_orders]
+    if chat.signedIn and chat.authorization:
+        tools += [get_recommendations, remember_detail, forget_customer]
+    return tools
 
 
 def tool_error_message(err: Exception) -> str:

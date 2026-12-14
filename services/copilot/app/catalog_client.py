@@ -41,6 +41,16 @@ class CatalogClient:
         res.raise_for_status()
         return res.json().get("product")
 
+    async def recommendations(self, authorization: str, lat: float, lng: float, cart: list[str], limit: int) -> dict[str, Any]:
+        params: dict[str, Any] = {"lat": lat, "lng": lng, "limit": limit}
+        if cart:
+            params["cart"] = ",".join(cart[:20])
+        res = await self._http.get("/v1/me/recommendations", params=params, headers={"Authorization": authorization})
+        if res.status_code in (401, 403):
+            raise NotSignedIn()
+        res.raise_for_status()
+        return dict(res.json())
+
     async def orders(self, authorization: str, limit: int = 5) -> list[dict[str, Any]]:
         res = await self._http.get("/v1/orders", params={"limit": limit}, headers={"Authorization": authorization})
         if res.status_code in (401, 403):

@@ -73,6 +73,9 @@ export const WarrantyPolicyView: React.FC<WarrantyPolicyViewProps> = ({ onNaviga
               <p className="text-slate-600 text-xs leading-relaxed">
                 The shop sending your order sees your name, phone number and delivery pin so it can deliver. Payments are handled by the payment provider; Spaceborn does not store card details.
               </p>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                The shopping assistant runs on an outside AI provider. It receives your message, first name, delivery area and cart. When you are signed in it also receives your past purchases, your recent orders when you ask about them, and short notes from what you told it about your projects. Notes expire 180 days after the last one was added, and you can clear them in the assistant at any time.
+              </p>
             </div>
           </div>
 

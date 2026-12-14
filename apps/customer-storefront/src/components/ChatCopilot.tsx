@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bot, Check, Loader2, MapPin, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
-import { ApiError, streamEvents } from '@spaceborn/web-core/api';
+import { api, ApiError, streamEvents } from '@spaceborn/web-core/api';
 import { formatInr } from '@spaceborn/web-core/format';
 import type { CatalogOffer } from '@spaceborn/web-core/types';
 import { toProduct, useStore } from '../context/StoreContext';
@@ -47,6 +47,13 @@ interface Stored {
   owner: string | null;
   conversationId: string | null;
   messages: Message[];
+}
+
+/** What the assistant remembers about the signed-in customer, and openings made from their orders. */
+interface Remembered {
+  owner: string;
+  notes: string[];
+  starters: string[];
 }
 
 const newId = () => crypto.randomUUID();
@@ -138,6 +145,8 @@ export const ChatCopilot: React.FC = () => {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [hydratedFor, setHydratedFor] = useState<string | null | undefined>(undefined);
+  const [remembered, setRemembered] = useState<Remembered | null>(null);
+  const [forgetState, setForgetState] = useState<'idle' | 'busy' | 'failed'>('idle');
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -200,6 +209,36 @@ export const ChatCopilot: React.FC = () => {
   };
 
   const ready = hydratedFor === owner;
+  const isEmpty = messages.length === 0;
+
+  // Read again for each new conversation, so it shows what the last one added.
+  useEffect(() => {
+    if (!open || !owner || !ready || !isEmpty) return;
+    let current = true;
+    setForgetState('idle');
+    api<{ notes: string[]; starters: string[] }>('/ai/profile')
+      .then((p) => current && setRemembered({ owner, notes: p.notes, starters: p.starters }))
+      // The drawer works without it: the general suggestions stay.
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [open, owner, ready, isEmpty]);
+
+  // Never show one account's notes to the next person who signs in on this device.
+  const mine = remembered && remembered.owner === owner ? remembered : null;
+  const suggestions = mine?.starters.length ? mine.starters : SUGGESTIONS;
+
+  const forget = async () => {
+    setForgetState('busy');
+    try {
+      await api('/ai/profile/notes', { method: 'DELETE' });
+      setRemembered((r) => (r ? { ...r, notes: [] } : r));
+      setForgetState('idle');
+    } catch {
+      setForgetState('failed');
+    }
+  };
 
   const send = async (raw: string) => {
     const message = raw.trim().slice(0, MAX_INPUT);
@@ -371,12 +410,32 @@ export const ChatCopilot: React.FC = () => {
                   I only suggest parts that shops near {areaName} have in stock right now, and I can check your cart for missing pieces.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {SUGGESTIONS.map((s) => (
+                  {suggestions.map((s) => (
                     <button key={s} onClick={() => void send(s)} className="rounded-full border border-sb-ink/15 bg-white px-3 py-1.5 text-xs font-semibold hover:border-sb-ink/40">
                       {s}
                     </button>
                   ))}
                 </div>
+                {mine && mine.notes.length > 0 && (
+                  <div className="mt-5 rounded-xl border border-sb-ink/10 bg-white p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold">What I remember from our chats</p>
+                      <button
+                        onClick={() => void forget()}
+                        disabled={forgetState === 'busy'}
+                        className="rounded-lg px-2 py-1 text-[11px] font-bold text-sb-brand hover:bg-sb-brand/10 disabled:opacity-50"
+                      >
+                        {forgetState === 'busy' ? 'Clearing…' : 'Forget this'}
+                      </button>
+                    </div>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-sb-muted">
+                      {mine.notes.map((n) => <li key={n} className="break-words">{n}</li>)}
+                    </ul>
+                    {forgetState === 'failed' && (
+                      <p role="alert" className="mt-1 text-xs font-semibold text-red-600">Could not clear this. Please try again.</p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

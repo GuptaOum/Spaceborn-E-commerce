@@ -96,7 +96,7 @@ async def stream_chat(req: ChatRequest, settings: Settings, catalog: CatalogClie
     async def emit(event: dict[str, Any]) -> None:
         await queue.put(event)
 
-    ctx = RequestContext(chat=req.context, catalog=catalog, emit=emit)
+    ctx = RequestContext(chat=req.context, catalog=catalog, emit=emit, message=req.message)
     findings = check_cart(req.context.cart)
     graph = build_graph(model, build_tools(ctx), settings.max_tool_rounds)
     system = f"{SYSTEM_PROMPT}\n\n{context_block(req.context, findings)}"

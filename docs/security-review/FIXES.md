@@ -250,3 +250,19 @@ From PENDING.md section 5, API:
 - Live check on 14 December 2026 with a free-tier key and sample products: four chats (greeting,
   search with a budget, add to cart, a Hinglish request for something not stocked) all answered, in
   3 to 12 seconds. Not checked: the deployed service.
+
+## feat: the shopping assistant knows the customer it is talking to
+
+- For signed-in customers the copilot now gets their past purchases, usual price range and saved notes,
+  and can call the existing recommender (`/v1/me/recommendations`) with the customer's own token.
+- **Isolation.** Purchases are read as the customer, so row-level security applies. Notes are one item
+  per account in the `ai-memory` table. Guests get no profile and no personal tools.
+- **Notes are quotes.** A note is stored only if it is a piece of what the customer just typed, checked
+  in the gateway. Vendor text the model reads cannot plant an instruction in later chats. Emails, links
+  and long numbers are refused. At most 10 notes, gone 180 days after the last one was added.
+- **Control.** The chat drawer lists the notes with a "Forget this" button (`DELETE
+  /v1/ai/profile/notes`); asking the assistant to forget does the same. Clearing writes an empty list;
+  point-in-time backups keep the old one for up to 35 days. The privacy text describes all of this.
+- CodeBuild: 208 API tests and 41 copilot tests passing. Live Gemini check with sample customers: the
+  same question gave each one different, fitting picks. Not checked: the drawer in a browser with a
+  signed-in account, and the deployed service.

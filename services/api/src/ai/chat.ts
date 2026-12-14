@@ -8,6 +8,7 @@ import { normaliseQuery } from '../streams/analytics.js';
 import { publishInBackground, TOPICS } from '../streams/kafka.js';
 import { CopilotUnavailable, streamCopilot, type CopilotCartLine } from './copilot.js';
 import { MAX_PRODUCTS, type Conversation, type ShownProduct } from './memory.js';
+import { acceptNote, type CustomerProfile } from './profile.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Mirrors the pages the copilot's navigate_to tool can open; anything else is dropped here as well.
@@ -29,6 +30,8 @@ export interface ChatTurnInput {
   lng: number;
   areaLabel: string | null;
   user: { uid: string; name: string | null } | null;
+  /** null for guests. */
+  profile: CustomerProfile | null;
   /** Account or client address, only ever hashed: counts distinct people behind a demand signal. */
   requester: string;
   authorization: string | null;
@@ -43,6 +46,13 @@ export interface ChatTurnResult {
   answer: string;
   shown: ShownProduct[];
   meta: Record<string, unknown>;
+  /** Signed-in customers only: notes to keep for next time, or a request to forget them all. */
+  memory?: MemoryChange;
+}
+
+export interface MemoryChange {
+  add: string[];
+  forget: boolean;
 }
 
 function cardList(value: unknown): Record<string, unknown>[] {
@@ -81,6 +91,7 @@ async function runCopilot(input: ChatTurnInput, shown: ShownProduct[]): Promise<
   let answer = '';
   let meta: Record<string, unknown> = {};
   let finished = false;
+  const memory: MemoryChange = { add: [], forget: false };
   try {
     const events = streamCopilot(
       {
@@ -94,6 +105,7 @@ async function runCopilot(input: ChatTurnInput, shown: ShownProduct[]): Promise<
           userName: input.user?.name ?? null,
           cart: input.cart,
           recentProducts: input.conversation.products,
+          profile: input.user ? input.profile : null,
           authorization: input.user ? input.authorization : null,
         },
       },
@@ -122,6 +134,14 @@ async function runCopilot(input: ChatTurnInput, shown: ShownProduct[]): Promise<
           input.send({ type: 'action', action });
           break;
         }
+        case 'remember': {
+          const note = input.user ? acceptNote(event.text, input.message) : null;
+          if (note) memory.add.push(note);
+          break;
+        }
+        case 'forget':
+          memory.forget = Boolean(input.user);
+          break;
         case 'done':
           meta = (event.meta as Record<string, unknown>) ?? {};
           finished = true;
@@ -135,18 +155,18 @@ async function runCopilot(input: ChatTurnInput, shown: ShownProduct[]): Promise<
     copilotBreaker.success();
     // The model ran out of tool rounds without writing anything: let search answer instead of silence.
     if (!answer) return null;
-    return { mode: 'copilot', outcome: 'answered', answer, shown, meta };
+    return { mode: 'copilot', outcome: 'answered', answer, shown, meta, memory };
   } catch (err) {
     if (input.signal.aborted) {
       copilotBreaker.release();
-      return { mode: 'copilot', outcome: 'aborted', answer, shown, meta };
+      return { mode: 'copilot', outcome: 'aborted', answer, shown, meta, memory };
     }
     copilotBreaker.failure();
     logger.warn({ err, breaker: copilotBreaker.state }, 'copilot failed');
     if (!answer) return null;
     // Part of an answer already reached the customer; a search dump appended to it would be confusing.
     input.send({ type: 'error', message: 'The answer was cut off. Please ask again.' });
-    return { mode: 'copilot', outcome: 'failed', answer, shown, meta };
+    return { mode: 'copilot', outcome: 'failed', answer, shown, meta, memory };
   }
 }
 

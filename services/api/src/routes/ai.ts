@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { optionalAuth } from '../auth.js';
+import { currentUser, optionalAuth, requireAuth } from '../auth.js';
 import { mergeShown, runChatTurn } from '../ai/chat.js';
 import type { CopilotCartLine } from '../ai/copilot.js';
 import { loadConversation, saveConversation } from '../ai/memory.js';
+import { addNotes, forgetNotes, loadProfile, starters } from '../ai/profile.js';
 import { config } from '../config.js';
 import { pool } from '../db/pool.js';
 import { HttpError, parse } from '../errors.js';
@@ -45,6 +46,20 @@ async function resolveCart(items: { productId: string; quantity: number }[]): Pr
   });
 }
 
+// What the assistant remembers about the signed-in customer, and opening suggestions made from it.
+aiRouter.get('/ai/profile', requireAuth, async (req, res) => {
+  const profile = await loadProfile(currentUser(req).uid);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ notes: profile.notes, starters: starters(profile) });
+});
+
+aiRouter.delete('/ai/profile/notes', requireAuth, async (req, res) => {
+  if (!(await forgetNotes(currentUser(req).uid))) {
+    throw new HttpError(503, 'unavailable', 'Your saved notes could not be cleared. Please try again.');
+  }
+  res.status(204).end();
+});
+
 aiRouter.post('/ai/chat', optionalAuth, async (req, res) => {
   const body = parse(chatBody, req.body);
   const ip = `ip:${req.ip ?? 'unknown'}`;
@@ -71,7 +86,11 @@ aiRouter.post('/ai/chat', optionalAuth, async (req, res) => {
 
   const owner = req.user?.uid ?? null;
   const conversationId = body.conversationId ?? randomUUID();
-  const [conversation, cart] = await Promise.all([loadConversation(owner, conversationId), resolveCart(body.cart)]);
+  const [conversation, cart, profile] = await Promise.all([
+    loadConversation(owner, conversationId),
+    resolveCart(body.cart),
+    owner ? loadProfile(owner) : null,
+  ]);
 
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -106,6 +125,7 @@ aiRouter.post('/ai/chat', optionalAuth, async (req, res) => {
       lng: body.lng,
       areaLabel: body.areaLabel ?? null,
       user: req.user ? { uid: req.user.uid, name: req.user.name } : null,
+      profile,
       requester: req.user ? `u:${req.user.uid}` : `ip:${req.ip ?? 'unknown'}`,
       authorization: req.headers.authorization ?? null,
       cart,
@@ -113,6 +133,12 @@ aiRouter.post('/ai/chat', optionalAuth, async (req, res) => {
       signal: abort.signal,
     });
     if (result.outcome === 'aborted' && timedOut) send({ type: 'error', message: 'That took too long. Please try again.' });
+    if (owner && result.memory?.forget) {
+      // Done even when the answer was cut off: the customer asked for it.
+      if (!(await forgetNotes(owner))) send({ type: 'error', message: 'Your saved notes could not be cleared. Please try again.' });
+    } else if (owner && result.outcome === 'answered') {
+      await addNotes(owner, result.memory?.add ?? []);
+    }
     send({ type: 'done', mode: result.mode });
     // Saved before the stream closes so a quick follow-up question already sees this turn.
     if (result.outcome === 'answered') {
