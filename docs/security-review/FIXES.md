@@ -270,7 +270,7 @@ From PENDING.md section 5, API:
 ## feat: the copilot can run on Amazon Bedrock AgentCore
 
 - `copilot_host = "agentcore"` in Terraform runs the same copilot image on AgentCore Runtime instead of
-  ECS (`terraform/agentcore.tf`). The default stays `ecs` until AgentCore has been tried live, because a
+  ECS (`terraform/agentcore.tf`). The default stays `ecs` until the runtime has run inside the VPC, because a
   runtime that fails to create would stop the whole `up`. AgentCore only hosts the container, so the
   model can still be Gemini and the missing Bedrock chat quota does not matter.
 - **Isolation.** Each customer's conversation gets its own microVM. The session id is a hash of the
@@ -283,5 +283,12 @@ From PENDING.md section 5, API:
 - **Network.** The runtime sits in the app subnets and reaches the API at its private address.
 - If AgentCore fails or is slow to answer, the gateway falls back to catalog search as before.
 - Checked: 211 API tests and 45 copilot tests; `terraform validate`; plans for both settings (they
-  differ only in the copilot's own resources); the template against AWS's resource schema. Not checked:
-  a real runtime, its cold-start time, and how quickly `destroy` releases its network interfaces.
+  differ only in the copilot's own resources); the template against AWS's resource schema. 
+- Live check on 15 December 2026 with a temporary runtime on the public network, since deleted, called
+  through the API's own client. Two sample customers asked the same question at once and each got only
+  their own details; saving a note worked; with no API to reach, the search tool failed politely.
+  AgentCore started answering in 2 to 3.2 seconds for a new conversation and 0.1 seconds after that,
+  inside the gateway's 10-second limit. Gemini then took 1 to 11 seconds (free-tier key). Creating the
+  runtime took under 5 minutes, deleting it 4.
+- Not checked: the runtime inside the VPC (reaching the private API, and how quickly `destroy` releases
+  its network interfaces), and the Terraform stack itself.
