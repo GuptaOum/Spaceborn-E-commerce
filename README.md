@@ -179,7 +179,118 @@ GitHub Actions runs the same full suite on every push, against a pgvector Postgr
 | `spaceborn.sh loadtest [peak]` | k6 load test from CodeBuild; prints latency, errors and how far the API scaled out |
 | `spaceborn.sh tunnel` | Opens the admin panel through SSM |
 | `spaceborn.sh status` | Shows what is running |
-| `down.sh` | Lifts deletion protection, then destroys everything except the image repositories |
+| `spaceborn.sh destroy` | Deletes the stack after you type `destroy`; what it keeps is listed below |
+| `down.sh` | The same as `destroy`, without asking first |
+
+### Turning it on and off: every level, from full power to nothing
+
+Run these from the repository folder. In PowerShell, go there first with `cd D:\spacebornecomm\spacebornecomprod`. The AWS profile comes from `terraform/terraform.tfvars`.
+
+The costs are estimates from AWS list prices for Mumbai (December 2026), before credits, traffic and storage.
+
+| Level | State | Command to get there | Time | Cost (estimate) | Your data |
+|---|---|---|---|---|---|
+| 6 | **Full power, under load** | `bash ops/spaceborn.sh loadtest 300` (needs level 5 or 4) | 11 min | up to about $1.15 an hour | kept |
+| 5 | **Full**: standby database and Redis, two NAT gateways | `bash ops/spaceborn.sh up --full` | site 15–18 min, Kafka about 30 | about $0.85 an hour ($20 a day) | kept |
+| 4 | **Demo**: every feature, no standby copies | `bash ops/spaceborn.sh up --demo` | about the same | about $0.67 an hour ($16 a day) | kept |
+| 3 | **Parked**: site off, network and Kafka still on | `bash ops/spaceborn.sh stop` | a few minutes | about $0.30–0.40 an hour ($7–10 a day) | kept |
+| 2 | **Destroyed**: the normal "off" | `bash ops/spaceborn.sh destroy` | 15–25 min | about $1–3 a month | **database, uploads and chat memory deleted** |
+| 1 | **Absolutely dead**: nothing of Spaceborn left | level 2, then the manual clean-up below | about 15 min more | $0 | **everything deleted, images and keys too** |
+
+**Which one to use:** `up --demo` for practice, `up --full` for the real demo, `destroy` when you finish for the day. Use `stop` only for a break of a few hours: it keeps billing, and AWS starts a stopped database again by itself after 7 days.
+
+#### Starting
+
+| From | Command | What happens |
+|---|---|---|
+| Parked (3) | `bash ops/spaceborn.sh start` | Starts the database and bastion, then scales the services back up. Data is as you left it. |
+| Destroyed (2) | `bash ops/spaceborn.sh up --demo` or `up --full` | Rebuilds everything, reuses the stored images, runs migrations and loads the demo products and orders. `up` without a flag repeats your last choice. |
+| Demo (4) to full (5), or back | `bash ops/spaceborn.sh up --full` or `up --demo` | Changes the running stack in place. |
+| Absolutely dead (1) | see "Coming back from absolutely dead" | First-time setup again. |
+
+After any start:
+
+```bash
+bash ops/spaceborn.sh status       # what is running, and the site addresses
+bash ops/spaceborn.sh demo-check   # automatic health checks, then the click-through list
+```
+
+If Kafka fails while the site is up, run `bash ops/spaceborn.sh kafka-attach`. To put new code on a running stack, commit it and run `bash ops/spaceborn.sh deploy`.
+
+#### Stopping
+
+**Park it (level 3).** `bash ops/spaceborn.sh stop` sets every service to zero tasks and stops the database and bastion. The NAT gateways, load balancers, Kafka and Redis cannot be paused, so they keep billing.
+
+**Destroy it (level 2).** `bash ops/spaceborn.sh destroy` asks you to type `destroy`. `bash down.sh` does the same **without asking**. No final database snapshot is taken, so orders and accounts made on the site are gone; `up` loads the demo data again. If it stops halfway, run it again: it carries on from what is left.
+
+What stays so that the next `up` is quick:
+
+- the Terraform state bucket, the container images, and the key and signatures that prove who built them
+- the CloudFront distributions, if there are any, so their addresses do not change
+- the domain's Route 53 zone and certificates, which Terraform does not own
+- the deleted secrets, for a while: AWS holds `spaceborn-prod/app` (Firebase and Razorpay) and, once a stack has used it, `spaceborn-prod/gemini-key` for **30 days**. An `up` in that time restores them. After it they are lost and must be entered again.
+
+To stay destroyed for more than 30 days and keep the app secret, cancel its deletion (about $0.40 a month):
+
+```bash
+aws secretsmanager restore-secret --secret-id spaceborn-prod/app --region ap-south-1 --profile <profile>
+```
+
+#### Absolutely dead (level 1)
+
+> **There is no undo.** Do this only to leave the project or the AWS account. Run `destroy` first and let it finish; deleting the state bucket while the stack is up leaves everything running with nothing to delete it.
+>
+> Delete only what is named `spaceborn`. Other projects in the same account have their own servers, disks and buckets.
+
+Run these in **Git Bash**, one block at a time:
+
+```bash
+export AWS_PROFILE=<profile> AWS_REGION=ap-south-1 AWS_PAGER=
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+
+# 1. Container images
+for r in api storefront vendor-hub admin-panel copilot cad-worker; do
+  aws ecr delete-repository --repository-name "spaceborn/$r" --force --query repository.repositoryName --output text
+done
+
+# 2. Build bucket and image signing key (AWS deletes the key after a 7-day wait)
+aws s3 rb "s3://spaceborn-build-$ACCOUNT" --force
+KEY=$(aws kms describe-key --key-id alias/spaceborn-prod-image-signing --query KeyMetadata.KeyId --output text) &&
+  aws kms schedule-key-deletion --key-id "$KEY" --pending-window-in-days 7
+
+# 3. Secrets, at once and for good (an error for one that does not exist is fine)
+for s in app gemini-key copilot-token redis db-app db-api db-cad; do
+  aws secretsmanager delete-secret --secret-id "spaceborn-prod/$s" --force-delete-without-recovery
+done
+
+# 4. Leftover logs: list them, then delete each with: aws logs delete-log-group --log-group-name <name>
+MSYS_NO_PATHCONV=1 aws logs describe-log-groups --query 'logGroups[?contains(logGroupName, `spaceborn`)].logGroupName' --output text
+```
+
+Finish in the AWS console, in this order:
+
+1. **CloudFront:** if there are `spaceborn` distributions, disable each one, wait until it is deployed, then delete it.
+2. **Certificate Manager:** delete the domain's certificates in Mumbai and in N. Virginia (us-east-1).
+3. **Route 53:** delete the domain's records, then its hosted zone ($0.50 a month). Skip this if the domain is used for anything else. The domain itself is registered at Namecheap and is not affected.
+4. **S3, last of all:** open `spaceborn-tfstate-…`, choose **Empty**, then **Delete**. It keeps old versions, so it must be emptied first.
+
+On your computer, delete `terraform/ops.auto.tfvars` if it exists. Check **Billing → Bills** two days later: no Spaceborn charges should be added.
+
+#### Coming back from absolutely dead
+
+Recreate the hosted zone and both certificates for the domain, point Namecheap at the zone's name servers, and put the new certificate ARNs in `terraform/terraform.tfvars`. Then:
+
+```bash
+bash ops/spaceborn.sh bootstrap    # the Terraform state bucket
+bash ops/spaceborn.sh gemini-key   # asks for the Gemini API key (hidden as you paste)
+bash ops/spaceborn.sh up --demo    # builds all six images and the whole stack
+bash ops/spaceborn.sh secrets      # asks for the Firebase file and Razorpay keys
+bash ops/spaceborn.sh deploy       # restarts the services so they read those secrets
+```
+
+#### Free, with AWS off
+
+`npm run dev` runs the apps on your computer (see "Running it locally" above) and needs no AWS stack.
 
 **How `up` stays fast.** Three things run side by side instead of one after another:
 
