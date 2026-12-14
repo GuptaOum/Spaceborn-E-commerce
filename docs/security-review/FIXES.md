@@ -266,3 +266,22 @@ From PENDING.md section 5, API:
 - CodeBuild: 208 API tests and 41 copilot tests passing. Live Gemini check with sample customers: the
   same question gave each one different, fitting picks. Not checked: the drawer in a browser with a
   signed-in account, and the deployed service.
+
+## feat: the copilot can run on Amazon Bedrock AgentCore
+
+- `copilot_host = "agentcore"` in Terraform runs the same copilot image on AgentCore Runtime instead of
+  ECS (`terraform/agentcore.tf`). The default stays `ecs` until AgentCore has been tried live, because a
+  runtime that fails to create would stop the whole `up`. AgentCore only hosts the container, so the
+  model can still be Gemini and the missing Bedrock chat quota does not matter.
+- **Isolation.** Each customer's conversation gets its own microVM. The session id is a hash of the
+  customer and the conversation, so a guessed conversation id never reaches another customer's session.
+- **Access.** Only the API's task role may invoke the runtime (`bedrock-agentcore:InvokeAgentRuntime` on
+  that one ARN). `/invocations` answers 404 on ECS, where it would have no authentication.
+- **Secrets.** A runtime's environment is readable by anyone who can describe it, so it holds only
+  secret ARNs; the container reads the values. AgentCore snapshots the process before any session, so
+  secrets, connections and fresh randomness wait for a session's first request.
+- **Network.** The runtime sits in the app subnets and reaches the API at its private address.
+- If AgentCore fails or is slow to answer, the gateway falls back to catalog search as before.
+- Checked: 211 API tests and 45 copilot tests; `terraform validate`; plans for both settings (they
+  differ only in the copilot's own resources); the template against AWS's resource schema. Not checked:
+  a real runtime, its cold-start time, and how quickly `destroy` releases its network interfaces.

@@ -109,6 +109,8 @@ async function runCopilot(input: ChatTurnInput, shown: ShownProduct[]): Promise<
           authorization: input.user ? input.authorization : null,
         },
       },
+      // The requester is part of it, so a guessed conversation id never reaches another customer's session.
+      `${input.requester}:${input.conversationId}`,
       input.signal,
     );
     for await (const event of events) {
@@ -219,7 +221,7 @@ function requesterHash(requester: string): string {
 export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult> {
   const started = Date.now();
   const shown: ShownProduct[] = [];
-  const useCopilot = Boolean(config.COPILOT_URL) && copilotBreaker.tryAcquire();
+  const useCopilot = config.copilotEnabled && copilotBreaker.tryAcquire();
   const result =
     (useCopilot ? await runCopilot(input, shown) : null) ??
     (input.signal.aborted

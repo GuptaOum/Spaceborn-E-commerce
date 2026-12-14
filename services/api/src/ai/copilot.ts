@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { BedrockAgentCoreClient, InvokeAgentRuntimeCommand } from '@aws-sdk/client-bedrock-agentcore';
 import { config } from '../config.js';
 import type { ShownProduct, Turn } from './memory.js';
 import type { CustomerProfile } from './profile.js';
@@ -33,33 +35,80 @@ const MAX_BUFFER = 1_000_000;
 
 export class CopilotUnavailable extends Error {}
 
-/** Streams the FastAPI copilot's server-sent events. Throws CopilotUnavailable when it cannot be reached. */
-export async function* streamCopilot(body: CopilotRequest, signal: AbortSignal): AsyncGenerator<CopilotEvent> {
-  if (!config.COPILOT_URL || !config.COPILOT_TOKEN) throw new CopilotUnavailable('copilot is not configured');
+interface CopilotAnswer {
+  status: number;
+  contentType: string;
+  body: ReadableStream<Uint8Array> | null;
+}
+
+/** The copilot as a private service inside the VPC. */
+async function callService(body: CopilotRequest, signal: AbortSignal): Promise<CopilotAnswer> {
+  const res = await fetch(new URL('/v1/chat', config.COPILOT_URL), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'X-Internal-Token': config.COPILOT_TOKEN! },
+    body: JSON.stringify(body),
+    signal,
+  });
+  return { status: res.status, contentType: res.headers.get('content-type') ?? '', body: res.body };
+}
+
+let agentCore: BedrockAgentCoreClient | undefined;
+
+/**
+ * AgentCore gives every session id its own microVM, so one customer's conversation never shares a
+ * process with another's. The id is a hash: it shows up in AWS logs and must not name the customer.
+ */
+export function runtimeSessionId(sessionKey: string): string {
+  return createHash('sha256').update(`copilot:${sessionKey}`).digest('hex');
+}
+
+/** The copilot on Amazon Bedrock AgentCore Runtime. */
+async function callAgentCore(arn: string, body: CopilotRequest, sessionKey: string, signal: AbortSignal): Promise<CopilotAnswer> {
+  agentCore ??= new BedrockAgentCoreClient({ region: arn.split(':')[3], maxAttempts: 2 });
+  const res = await agentCore.send(
+    new InvokeAgentRuntimeCommand({
+      agentRuntimeArn: arn,
+      runtimeSessionId: runtimeSessionId(sessionKey),
+      contentType: 'application/json',
+      accept: 'text/event-stream',
+      payload: new TextEncoder().encode(JSON.stringify(body)),
+    }),
+    { abortSignal: signal },
+  );
+  return {
+    status: res.statusCode ?? 200,
+    contentType: res.contentType ?? '',
+    body: (res.response?.transformToWebStream() as ReadableStream<Uint8Array> | undefined) ?? null,
+  };
+}
+
+/**
+ * Streams the copilot's server-sent events. `sessionKey` identifies the customer's conversation.
+ * Throws CopilotUnavailable when the copilot cannot be reached.
+ */
+export async function* streamCopilot(body: CopilotRequest, sessionKey: string, signal: AbortSignal): AsyncGenerator<CopilotEvent> {
+  const arn = config.COPILOT_RUNTIME_ARN;
+  if (!arn && !(config.COPILOT_URL && config.COPILOT_TOKEN)) throw new CopilotUnavailable('copilot is not configured');
   // fetch keeps its signal for the whole body, so the header timeout must be cleared once headers arrive
   // or every answer longer than the timeout would be cut off.
   const upstream = new AbortController();
   const headerTimer = setTimeout(() => upstream.abort(new Error('no response headers in time')), config.COPILOT_HEADERS_TIMEOUT_MS);
-  let res: Response;
+  let res: CopilotAnswer;
   try {
-    res = await fetch(new URL('/v1/chat', config.COPILOT_URL), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'X-Internal-Token': config.COPILOT_TOKEN },
-      body: JSON.stringify(body),
-      signal: AbortSignal.any([signal, upstream.signal]),
-    });
+    const either = AbortSignal.any([signal, upstream.signal]);
+    res = arn ? await callAgentCore(arn, body, sessionKey, either) : await callService(body, either);
   } catch (err) {
     if (signal.aborted) throw err;
     throw new CopilotUnavailable(`copilot request failed: ${(err as Error).message}`);
   } finally {
     clearTimeout(headerTimer);
   }
-  if (!res.ok || !res.body || !(res.headers.get('content-type') ?? '').includes('text/event-stream')) {
+  if (res.status !== 200 || !res.body || !res.contentType.includes('text/event-stream')) {
     await res.body?.cancel().catch(() => undefined);
     throw new CopilotUnavailable(`copilot answered ${res.status}`);
   }
 
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  const reader = res.body.pipeThrough(new TextDecoderStream() as TransformStream<Uint8Array, string>).getReader();
   const onAbort = () => void reader.cancel().catch(() => undefined);
   signal.addEventListener('abort', onAbort, { once: true });
   let buffer = '';

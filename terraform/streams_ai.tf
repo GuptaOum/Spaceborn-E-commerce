@@ -54,7 +54,9 @@ resource "aws_security_group" "copilot" {
   }
 }
 
+# AgentCore takes no traffic through the VPC; the API calls it over the AWS API.
 resource "aws_vpc_security_group_ingress_rule" "copilot_from_api" {
+  count                        = local.copilot_on_agentcore ? 0 : 1
   security_group_id            = aws_security_group.copilot.id
   referenced_security_group_id = aws_security_group.api.id
   from_port                    = 8000
@@ -323,7 +325,6 @@ locals {
     # CloudFront and the ALB each append to X-Forwarded-For; the API must skip both to see the viewer.
     # Two hops is only sound because the ALB refuses /v1 requests that lack CloudFront's origin header (alb.tf).
     { name = "TRUST_PROXY_HOPS", value = local.cloudfront_enabled ? "2" : "1" },
-    { name = "COPILOT_URL", value = local.copilot_url },
     { name = "AI_MEMORY_TABLE", value = aws_dynamodb_table.ai_memory.name },
     { name = "KAFKA_BROKERS", value = local.kafka_bootstrap },
     { name = "KAFKA_SSL", value = "true" },

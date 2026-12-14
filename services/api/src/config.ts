@@ -59,6 +59,12 @@ const schema = z.object({
   // chat endpoint answers with plain nearby search results and no language model.
   COPILOT_URL: z.preprocess((v) => unset(v as string | undefined), z.string().url().optional()),
   COPILOT_TOKEN: z.preprocess((v) => unset(v as string | undefined), z.string().min(24).optional()),
+  // ARN of the copilot on Amazon Bedrock AgentCore Runtime. Set: it is called there, with this task's
+  // IAM role, instead of at COPILOT_URL.
+  COPILOT_RUNTIME_ARN: z.preprocess(
+    (v) => unset(v as string | undefined),
+    z.string().regex(/^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:\d{12}:runtime\/[A-Za-z0-9_-]+$/).optional(),
+  ),
   // How long to wait for the copilot to start answering before falling back to search.
   COPILOT_HEADERS_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(10_000),
   // DynamoDB table for copilot conversations. Unset: Redis, or process memory without Redis.
@@ -130,6 +136,7 @@ function load() {
   return {
     ...env,
     isProd,
+    copilotEnabled: Boolean(env.COPILOT_URL || env.COPILOT_RUNTIME_ARN),
     paymentsMode: razorpayConfigured ? ('razorpay' as const) : ('mock' as const),
   };
 }

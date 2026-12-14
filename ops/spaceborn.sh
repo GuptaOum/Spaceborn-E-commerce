@@ -123,6 +123,10 @@ set_tfvar() {
 }
 kafka_attached() { [[ -f "$OPS_TFVARS" ]] && grep -q '^kafka_bootstrap = ' "$OPS_TFVARS"; }
 
+copilot_on_agentcore() {
+  grep -qsE '^[[:space:]]*copilot_host[[:space:]]*=[[:space:]]*"agentcore"' "$TF_DIR/terraform.tfvars" "$OPS_TFVARS"
+}
+
 head_tag() { echo "git-$(git -C "$ROOT" rev-parse --short HEAD)"; }
 
 # repository:source folder. The Node images also copy the root lockfile and packages/web-core.
@@ -297,9 +301,21 @@ wait_build() {
   tag_build_inputs
 }
 
+# $SERVICES without the copilot when it runs on Bedrock AgentCore (copilot_host), where ECS has no such service.
+ecs_services() {
+  local entry status
+  for entry in $SERVICES; do
+    if [[ "${entry%%:*}" == copilot ]]; then
+      status="$(aws_ ecs describe-services --cluster "$CLUSTER" --services copilot --query 'services[0].status' --output text 2>/dev/null || true)"
+      [[ "$status" == ACTIVE ]] || continue
+    fi
+    echo "$entry"
+  done
+}
+
 roll_services() {
   local entry
-  for entry in $SERVICES; do
+  for entry in $(ecs_services); do
     aws_ ecs update-service --cluster "$CLUSTER" --service "${entry%%:*}" --force-new-deployment \
       --query 'service.serviceName' --output text >/dev/null
     echo "  ${entry%%:*}"
@@ -354,7 +370,7 @@ one_off_task() {
 
 scale_services() {
   local mode="$1" entry name count
-  for entry in $SERVICES; do
+  for entry in $(ecs_services); do
     name="${entry%%:*}"
     count=0
     [[ "$mode" == "up" ]] && count="${entry##*:}"
@@ -435,6 +451,13 @@ cmd_up() {
 
   info "[3/5] Images for $tag"
   prepare_images "$tag"
+
+  # ECS retries until an image exists, but AgentCore refuses to create a runtime without one.
+  if [[ -n "$BUILD_ID" ]] && ! image_exists copilot "$tag" && copilot_on_agentcore; then
+    info "Waiting for the image build: the copilot's AgentCore runtime needs its image first"
+    wait_build "$BUILD_ID"
+    BUILD_ID=""
+  fi
 
   info "[4/5] The rest of the stack: database, Redis, load balancers, services (about 15 minutes)"
   tf apply -auto-approve -input=false
@@ -657,7 +680,7 @@ cmd_grant_admin() {
 
 cmd_status() {
   local names=() entry
-  for entry in $SERVICES; do names+=("${entry%%:*}"); done
+  for entry in $(ecs_services); do names+=("${entry%%:*}"); done
   aws_ ecs describe-services --cluster "$CLUSTER" --services "${names[@]}" \
     --query 'services[].{name:serviceName,desired:desiredCount,running:runningCount}' --output table
   echo "kafka     : $(aws_ kafka list-clusters-v2 --cluster-name-filter "$CLUSTER-kafka" --query 'ClusterInfoList[0].State' --output text 2>/dev/null || echo none)"
@@ -804,7 +827,7 @@ cmd_gemini_key() {
       --query 'service.serviceName' --output text >/dev/null
     ok "Restarting the assistant on the new key."
   else
-    info "The stack is down; the assistant uses the key from the next up."
+    info "Nothing to restart: on AgentCore new conversations read the new key, and a stack that is down reads it on the next up."
   fi
 }
 

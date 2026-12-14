@@ -2,6 +2,9 @@ import asyncio
 import hmac
 import json
 import logging
+import os
+import random
+import ssl
 import time
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
@@ -15,7 +18,7 @@ from langchain_core.messages import AIMessageChunk
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from .catalog_client import CatalogClient
-from .config import Settings, load_settings
+from .config import Settings, load_settings, on_agentcore
 from .graph import build_graph, build_messages
 from .guardrails import check_cart
 from .prompts import SYSTEM_PROMPT, context_block
@@ -51,17 +54,42 @@ def make_model(settings: Settings) -> BaseChatModel:
     )
 
 
+async def open_clients(app: FastAPI) -> None:
+    """Reads the settings and secrets and creates the API and model clients, once per process."""
+    async with app.state.opening:
+        if app.state.settings is not None:
+            return
+        settings = await asyncio.to_thread(load_settings)
+        app.state.catalog = CatalogClient(settings.api_url, internal_token=settings.internal_token)
+        app.state.model = make_model(settings)
+        app.state.settings = settings
+        log.info("copilot ready provider=%s model=%s api=%s", settings.provider, settings.model_id, settings.api_url)
+
+
+def reseed() -> None:
+    """Fresh randomness for a process restored from a snapshot.
+
+    Every AgentCore session starts from the same memory image, random generators included, so without
+    this two sessions could derive the same TLS keys.
+    """
+    ssl.RAND_add(os.urandom(48), 48)
+    random.seed()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings = load_settings()
-    app.state.settings = settings
-    app.state.catalog = CatalogClient(settings.api_url, internal_token=settings.internal_token)
-    app.state.model = make_model(settings)
-    log.info("copilot ready provider=%s model=%s api=%s", settings.provider, settings.model_id, settings.api_url)
+    app.state.settings = None
+    app.state.catalog = None
+    app.state.opening = asyncio.Lock()
+    # AgentCore snapshots the process once /ping answers and restores that for each session. Secrets
+    # and connections wait for the session's first request, so none of them end up in the snapshot.
+    if not on_agentcore():
+        await open_clients(app)
     try:
         yield
     finally:
-        await app.state.catalog.aclose()
+        if app.state.catalog is not None:
+            await app.state.catalog.aclose()
 
 
 app = FastAPI(title="Spaceborn Copilot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -70,6 +98,12 @@ app = FastAPI(title="Spaceborn Copilot", lifespan=lifespan, docs_url=None, redoc
 @app.get("/health")
 async def health(request: Request) -> dict[str, Any]:
     return {"ok": True, "model": request.app.state.settings.model_id}
+
+
+@app.get("/ping")
+async def ping() -> dict[str, str]:
+    """AgentCore's health check."""
+    return {"status": "Healthy"}
 
 
 def _text(chunk: AIMessageChunk) -> str:
@@ -168,13 +202,34 @@ async def stream_chat(req: ChatRequest, settings: Settings, catalog: CatalogClie
         task.cancel()
 
 
-@app.post("/v1/chat")
-async def chat(req: ChatRequest, request: Request, x_internal_token: str = Header(default="")):
-    settings: Settings = request.app.state.settings
-    if not hmac.compare_digest(x_internal_token.encode(), settings.internal_token.encode()):
-        raise HTTPException(status_code=401, detail="unauthorized")
+def _stream(req: ChatRequest, app: FastAPI) -> StreamingResponse:
     return StreamingResponse(
-        stream_chat(req, settings, request.app.state.catalog, request.app.state.model),
+        stream_chat(req, app.state.settings, app.state.catalog, app.state.model),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/v1/chat")
+async def chat(req: ChatRequest, request: Request, x_internal_token: str = Header(default="")):
+    settings: Settings | None = request.app.state.settings
+    if settings is None:
+        raise HTTPException(status_code=404, detail="not found")
+    if not hmac.compare_digest(x_internal_token.encode(), settings.internal_token.encode()):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    return _stream(req, request.app)
+
+
+@app.post("/invocations")
+async def invocations(req: ChatRequest, request: Request):
+    """The same chat, called through AgentCore's InvokeAgentRuntime.
+
+    AgentCore lets in only callers whose IAM role may invoke this runtime, and the container has no
+    other way in. Anywhere else this route has no authentication, so it does not exist there.
+    """
+    if not on_agentcore():
+        raise HTTPException(status_code=404, detail="not found")
+    if request.app.state.settings is None:
+        reseed()
+        await open_clients(request.app)
+    return _stream(req, request.app)

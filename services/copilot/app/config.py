@@ -2,12 +2,38 @@ import logging
 import os
 from dataclasses import dataclass, field
 
+import boto3
+from botocore.config import Config as BotoConfig
+
 log = logging.getLogger("copilot")
 
 
 def _int(name: str, default: int) -> int:
     raw = os.environ.get(name)
     return int(raw) if raw else default
+
+
+def on_agentcore() -> bool:
+    """True inside Amazon Bedrock AgentCore Runtime, false on ECS and in development."""
+    return os.environ.get("COPILOT_HOST", "").strip().lower() == "agentcore"
+
+
+def _secret(name: str) -> str:
+    """The value of an environment variable, or of the Secrets Manager secret <name>_SECRET_ID names.
+
+    ECS puts secrets into the environment itself. AgentCore shows a runtime's environment in plain
+    text to anyone who can describe it, so there only the secret's ARN is in the environment.
+    """
+    value = os.environ.get(name, "")
+    secret_id = os.environ.get(f"{name}_SECRET_ID", "")
+    if value or not secret_id:
+        return value
+    client = boto3.client(
+        "secretsmanager",
+        region_name=os.environ.get("AWS_REGION", "ap-south-1"),
+        config=BotoConfig(connect_timeout=2, read_timeout=3, retries={"max_attempts": 2}),
+    )
+    return str(client.get_secret_value(SecretId=secret_id)["SecretString"])
 
 
 @dataclass(frozen=True)
@@ -41,11 +67,11 @@ def _provider(gemini_key: str) -> str:
 
 
 def load_settings() -> Settings:
-    token = os.environ.get("COPILOT_TOKEN", "")
+    token = _secret("COPILOT_TOKEN")
     if len(token) < 24:
         raise RuntimeError("COPILOT_TOKEN must be set to a secret of at least 24 characters")
     aws_region = os.environ.get("AWS_REGION", "ap-south-1")
-    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    gemini_key = _secret("GEMINI_API_KEY").strip()
     if gemini_key == "REPLACE_ME":
         gemini_key = ""
     provider = _provider(gemini_key)

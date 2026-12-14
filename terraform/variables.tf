@@ -161,6 +161,16 @@ variable "bedrock_region" {
   default     = "us-west-2"
 }
 
+variable "copilot_host" {
+  type        = string
+  description = "Where the shopping copilot's container runs: ecs (a Fargate service in this VPC) or agentcore (Amazon Bedrock AgentCore Runtime, one microVM per conversation). Both run the same image."
+  default     = "ecs"
+  validation {
+    condition     = contains(["ecs", "agentcore"], var.copilot_host)
+    error_message = "copilot_host must be ecs or agentcore."
+  }
+}
+
 variable "copilot_provider" {
   type        = string
   description = "Where the shopping copilot's language model runs: gemini (Google's API, customer messages leave AWS) or bedrock. Gemini needs a key stored with `ops/spaceborn.sh gemini-key`; without one the copilot uses Bedrock."

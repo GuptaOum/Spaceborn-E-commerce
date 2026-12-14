@@ -264,10 +264,12 @@ locals {
 
   # `discovery` registers the tasks as <name>.spaceborn.internal. `min_healthy`/`max_percent` control
   # rolling deploys. Kafka is Amazon MSK (streams_ai.tf), not an ECS service.
-  services = {
+  services = { for name, service in local.all_services : name => service if name != "copilot" || !local.copilot_on_agentcore }
+
+  all_services = {
     api = {
       image         = local.image["api"], cpu = 512, memory = 1024, port = 4000
-      command       = null, environment = local.backend_environment, secrets = local.api_secrets
+      command       = null, environment = concat(local.backend_environment, local.copilot_client_environment), secrets = local.api_secrets
       task_role     = aws_iam_role.backend_task.arn, sg = aws_security_group.api.id
       desired       = var.api_desired_count
       target_groups = [aws_lb_target_group.api_public.arn, aws_lb_target_group.api_internal.arn]
@@ -459,12 +461,11 @@ resource "aws_ecs_task_definition" "migrate" {
 }
 
 locals {
-  autoscaled = {
+  autoscaled = merge({
     api        = var.api_max_count
     storefront = var.storefront_max_count
-    copilot    = var.copilot_max_count
     vendor-hub = var.vendor_hub_max_count
-  }
+  }, local.copilot_on_agentcore ? {} : { copilot = var.copilot_max_count })
 }
 
 resource "aws_appautoscaling_target" "service" {

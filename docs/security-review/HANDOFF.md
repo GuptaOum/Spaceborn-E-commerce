@@ -55,7 +55,7 @@ covered, then this file for how to keep going.
 
 It also runs the copilot's tests on its own base image and locked packages.
 
-The last full run passed: 22 test files, 208 tests, and 41 copilot tests.
+The last full run passed: 23 test files, 211 tests, and the 45 copilot tests.
 
 ### Recreating only the CodeBuild project
 
