@@ -292,3 +292,12 @@ From PENDING.md section 5, API:
   runtime took under 5 minutes, deleting it 4.
 - Not checked: the runtime inside the VPC (reaching the private API, and how quickly `destroy` releases
   its network interfaces), and the Terraform stack itself.
+
+## fix: stored images stay reusable after a teardown
+
+- `destroy` kept the ECR images but deleted the key and the build bucket that hold their signatures, so
+  the next `up` would have refused and rebuilt every image. The signing key, its alias and the build
+  bucket now survive a teardown and are re-attached by `up` and `deploy` (`ops/cloudfront-keep.sh`). The
+  kept KMS key costs about a dollar a month.
+- Images pushed before signing existed are unsigned, so the first `up` after this still rebuilds them
+  all. Checked with stand-in `terraform` and `aws` commands; not yet on a real teardown.

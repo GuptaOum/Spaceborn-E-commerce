@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Keeps the CloudFront distributions (and so the public URLs) and the ECR repositories (and so the
-# built images) across a full teardown, and takes back the secrets AWS still holds for deletion.
+# built images, with the key and signatures that prove who built them) across a full teardown, and takes back the secrets AWS still holds for deletion.
 # Source this file with TF_DIR and REGION set, then call release_kept before `terraform destroy`
 # and adopt_kept before `terraform apply`.
 # The comments must match terraform/cloudfront.tf.
@@ -76,6 +76,47 @@ adopt_ecr() {
   done
 }
 
+# The image signing key and the build bucket that holds the signatures. Without them the kept images
+# cannot be verified (verify_image in spaceborn.sh), so the next up would rebuild every one.
+KEPT_BUILD_BUCKET=(
+  aws_s3_bucket.build
+  aws_s3_bucket_public_access_block.build
+  aws_s3_bucket_server_side_encryption_configuration.build
+  aws_s3_bucket_lifecycle_configuration.build
+)
+
+release_signing() {
+  local address
+  for address in aws_kms_alias.image_signing aws_kms_key.image_signing "${KEPT_BUILD_BUCKET[@]}"; do
+    _in_state "$address" || continue
+    terraform -chdir="$TF_DIR" state rm -no-color "$address" >/dev/null
+    echo "  kept $address (stored images stay verifiable)"
+  done
+}
+
+adopt_signing() {
+  local key state bucket address alias="alias/spaceborn-prod-image-signing"
+  read -r key state <<<"$(aws kms describe-key --region "$REGION" --key-id "$alias" \
+    --query 'KeyMetadata.[KeyId, KeyState]' --output text 2>/dev/null || true)"
+  if [[ "$state" == "Enabled" ]]; then
+    if ! _in_state aws_kms_key.image_signing; then
+      terraform -chdir="$TF_DIR" import -input=false -no-color aws_kms_key.image_signing "$key" >/dev/null
+      echo "  re-attached the image signing key"
+    fi
+    _in_state aws_kms_alias.image_signing ||
+      terraform -chdir="$TF_DIR" import -input=false -no-color aws_kms_alias.image_signing "$alias" >/dev/null
+  fi
+  bucket="spaceborn-build-$(aws sts get-caller-identity --query Account --output text)"
+  aws s3api head-bucket --region "$REGION" --bucket "$bucket" >/dev/null 2>&1 || return 0
+  for address in "${KEPT_BUILD_BUCKET[@]}"; do
+    _in_state "$address" && continue
+    # A setting the bucket does not have yet cannot be imported; apply creates it.
+    if terraform -chdir="$TF_DIR" import -input=false -no-color "$address" "$bucket" >/dev/null 2>&1; then
+      echo "  re-attached $address"
+    fi
+  done
+}
+
 # "secret address|version address to import, or empty|name". AWS holds a deleted secret's name for its
 # recovery window (30 days for the app secret), so creating it again inside that window fails. The
 # pending secret is restored and imported instead, which also keeps the real values stored in it. The
@@ -118,10 +159,12 @@ adopt_secrets() {
 release_kept() {
   release_cloudfront
   release_ecr
+  release_signing
 }
 
 adopt_kept() {
   adopt_cloudfront
   adopt_ecr
+  adopt_signing
   adopt_secrets
 }

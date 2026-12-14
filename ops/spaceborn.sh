@@ -692,7 +692,7 @@ cmd_status() {
 
 cmd_destroy() {
   printf '\033[31m%s\033[0m\n' "This deletes the VPC, load balancers, NAT gateway, RDS, MSK, Redis and all ECS services."
-  warn "The Terraform state bucket, the ECR images and the two CloudFront distributions are kept."
+  warn "The Terraform state bucket, the ECR images, their signing key and signatures, and the two CloudFront distributions are kept."
   if [[ "${1:-}" != "--yes" ]]; then
     local answer
     read -r -p "Type the word destroy to continue: " answer
@@ -701,7 +701,7 @@ cmd_destroy() {
   local kafka_pid kafka_log="$KAFKA_DIR/destroy.log" address protected=()
   tf_init
   kafka_init
-  info "Keeping the CloudFront distributions and ECR repositories"
+  info "Keeping the CloudFront distributions, ECR repositories and image signatures"
   release_kept
   # Production keeps deletion protection on the database, load balancer and DynamoDB table, and RDS
   # takes a final snapshot. Lift both first, or destroy stops halfway with those still billing. Only
