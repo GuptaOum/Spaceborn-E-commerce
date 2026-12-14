@@ -246,4 +246,7 @@ From PENDING.md section 5, API:
   calls (orders included, when asked) go to Google. On Google's free tier that content may be used to
   improve its products; on the paid tier it is not. Use a paid key before real customers use it.
 - `ops/spaceborn.sh test` now runs the copilot's tests too: 30 passing, with a full tool-call round
-  against a local stand-in for Google's API. Not checked: a live call, which needs the key.
+  against a local stand-in for Google's API.
+- Live check on 14 December 2026 with a free-tier key and sample products: four chats (greeting,
+  search with a budget, add to cart, a Hinglish request for something not stocked) all answered, in
+  3 to 12 seconds. Not checked: the deployed service.
