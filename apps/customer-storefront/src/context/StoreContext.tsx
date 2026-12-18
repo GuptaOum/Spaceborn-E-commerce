@@ -1,8 +1,9 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api } from '@spaceborn/web-core/api';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api, ApiError } from '@spaceborn/web-core/api';
 import { useAuth } from '@spaceborn/web-core/auth';
+import { cartLines, mergeLines, sameLines, type CartLine } from '@spaceborn/web-core/cart-sync';
 import { useDraft } from '@spaceborn/web-core/use-draft';
 import type { CatalogOffer, GeoPoint, NearbyStore } from '@spaceborn/web-core/types';
 import type { CartItem, GstDetails, Product, UserProfile } from '../types';
@@ -165,6 +166,35 @@ const EMPTY_AREA: ServiceArea = { nearbyStores: 0, etaMinutes: null, nearest: nu
 
 interface StoredCart {
   items: CartItem[];
+  /** The account's saved cart as this device last saw it: what local changes are measured against. */
+  synced?: { uid: string; version: number; lines: CartLine[] };
+}
+
+interface RemoteCart {
+  /** False when the server has nowhere to save carts; the cart then stays on this device. */
+  enabled: boolean;
+  version: number;
+  items: CartLine[];
+  products: CatalogOffer[];
+}
+
+const CART_SAVE_DELAY_MS = 500;
+const CART_REFRESH_MIN_MS = 5_000;
+
+/** Brings the account's saved cart into this device's, keeping changes not saved yet. */
+function withRemoteCart(cart: StoredCart, remote: RemoteCart, uid: string): StoredCart {
+  // A saved cart that expired or was reset starts again from version 0: nothing to compare with.
+  const known = cart.synced?.uid === uid && cart.synced.version <= remote.version ? cart.synced.lines : [];
+  const local = cartLines(cart.items);
+  const sent = new Set(local.map((l) => l.productId));
+  const items: CartItem[] = cart.items.filter((i) => !sent.has(i.product.id));
+  for (const { productId, quantity } of mergeLines(known, local, remote.items)) {
+    const here = cart.items.find((i) => i.product.id === productId);
+    const offer = remote.products.find((p) => p.id === productId);
+    if (here) items.push({ ...here, quantity });
+    else if (offer) items.push({ product: toProduct(offer), quantity, unitPrice: offer.price });
+  }
+  return { items, synced: { uid, version: remote.version, lines: remote.items } };
 }
 
 export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
@@ -224,8 +254,14 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     if (hydrated) localStorage.setItem(KEYS.cart, JSON.stringify(cart));
   }, [cart, hydrated]);
 
+  // Whose saved cart this page may read and write. Cleared before a sign-out empties the cart here, so
+  // that is never saved over the account's copy.
+  const cartOwner = useRef<string | null>(null);
+  const cartQueue = useRef<Promise<void>>(Promise.resolve());
+
   // On a shared computer the next person must not see the last one's cart, wishlist or GST details.
   const forgetPersonalData = useCallback(() => {
+    cartOwner.current = null;
     setCart({ items: [] });
     setWishlist([]);
     setGstDetails(EMPTY_GST);
@@ -251,6 +287,68 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     if (owner && owner !== auth.user.uid) forgetPersonalData();
     localStorage.setItem(KEYS.owner, auth.user.uid);
   }, [auth.user?.uid, forgetPersonalData]);
+
+  const uid = auth.user?.uid ?? null;
+  const locationRef = useRef(location);
+  locationRef.current = location;
+
+  // One request at a time, so a slow read can never undo a newer save.
+  const syncCart = useCallback((task: (forUid: string) => Promise<void>) => {
+    cartQueue.current = cartQueue.current.then(async () => {
+      const forUid = cartOwner.current;
+      // Offline or the server is busy: the cart still works here, and the next change or visit retries.
+      if (forUid) await task(forUid).catch(() => undefined);
+    });
+  }, []);
+
+  const pullCart = useCallback(async (forUid: string) => {
+    const { latitude, longitude } = locationRef.current;
+    const remote = await api<RemoteCart>(`/me/cart?lat=${latitude}&lng=${longitude}`);
+    if (remote.enabled && cartOwner.current === forUid) setCart((prev) => withRemoteCart(prev, remote, forUid));
+  }, []);
+
+  // Signed in: fetch the saved cart now, and again whenever the shopper comes back to this tab.
+  useEffect(() => {
+    if (!hydrated || !uid) return;
+    cartOwner.current = uid;
+    syncCart(pullCart);
+    let last = Date.now();
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < CART_REFRESH_MIN_MS) return;
+      last = Date.now();
+      syncCart(pullCart);
+    };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      cartOwner.current = null;
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [uid, hydrated, syncCart, pullCart]);
+
+  // Save changes made here, once the saved cart has been seen.
+  useEffect(() => {
+    const { items, synced } = cart;
+    if (!uid || synced?.uid !== uid) return;
+    const lines = cartLines(items);
+    if (sameLines(lines, synced.lines)) return;
+    const timer = setTimeout(
+      () =>
+        syncCart(async (forUid) => {
+          if (forUid !== uid) return;
+          try {
+            const saved = await api<{ version: number }>('/me/cart', { method: 'PUT', body: { version: synced.version, items: lines } });
+            setCart((prev) => (prev.synced?.uid === uid ? { ...prev, synced: { uid, version: saved.version, lines } } : prev));
+          } catch (err) {
+            // Another device saved first: merge its cart, which saves again if anything still differs.
+            if (err instanceof ApiError && err.status === 409) await pullCart(forUid);
+          }
+        }),
+      CART_SAVE_DELAY_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [cart, uid, syncCart, pullCart]);
 
   const [catalogHasMore, setCatalogHasMore] = useState(false);
   const [catalogLoadingMore, setCatalogLoadingMore] = useState(false);
@@ -393,7 +491,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       const next = existing
         ? prev.items.map((i) => (i.product.id === product.id ? { ...i, quantity: nextQty } : i))
         : [...prev.items, { product, quantity: nextQty, unitPrice: product.price }];
-      return { items: next.filter((i) => i.quantity > 0) };
+      return { ...prev, items: next.filter((i) => i.quantity > 0) };
     });
     setIsCartDrawerOpen(true);
   };

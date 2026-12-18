@@ -703,10 +703,10 @@ cmd_destroy() {
   kafka_init
   info "Keeping the CloudFront distributions, ECR repositories and image signatures"
   release_kept
-  # Production keeps deletion protection on the database, load balancer and DynamoDB table, and RDS
+  # Production keeps deletion protection on the database, load balancer and DynamoDB tables, and RDS
   # takes a final snapshot. Lift both first, or destroy stops halfway with those still billing. Only
   # what is still in state is targeted, so a re-run after a partial destroy creates nothing.
-  for address in aws_db_instance.main aws_lb.public aws_dynamodb_table.ai_memory; do
+  for address in aws_db_instance.main aws_lb.public aws_dynamodb_table.ai_memory aws_dynamodb_table.carts; do
     _in_state "$address" && protected+=("-target=$address")
   done
   if ((${#protected[@]})); then

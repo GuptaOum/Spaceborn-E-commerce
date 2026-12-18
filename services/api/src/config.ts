@@ -69,6 +69,8 @@ const schema = z.object({
   COPILOT_HEADERS_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(10_000),
   // DynamoDB table for copilot conversations. Unset: Redis, or process memory without Redis.
   AI_MEMORY_TABLE: z.string().optional().transform(unset),
+  // DynamoDB table for signed-in shoppers' carts. Unset: a cart stays on the device it was filled on.
+  CARTS_TABLE: z.string().optional().transform(unset),
   AI_CHAT_PER_10_MIN: z.coerce.number().int().min(1).max(1000).default(20),
   AI_CHAT_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(150),
   /** Per network address, signed in or not, so many accounts from one place share one allowance. */

@@ -301,3 +301,18 @@ From PENDING.md section 5, API:
   kept KMS key costs about a dollar a month.
 - Images pushed before signing existed are unsigned, so the first `up` after this still rebuilds them
   all. Checked with stand-in `terraform` and `aws` commands; not yet on a real teardown.
+
+## feat: carts that follow the shopper between devices
+
+- `GET` and `PUT /v1/me/cart` keep a signed-in shopper's cart in a new DynamoDB table,
+  `spaceborn-prod-carts`: ids, quantities, a version and a 90-day expiry. Both routes require sign-in and
+  use the account id from the token, so nobody can name another shopper's cart. The API's task role may
+  only read and write single items in that table.
+- A write is conditional on the version it was based on; a stale one gets 409 and the page merges.
+- Signing out empties the cart on that computer without touching the saved copy.
+- A free DynamoDB gateway endpoint keeps cart and chat memory traffic off the NAT gateway.
+- `destroy` deletes the table with the rest of the stack, so saved carts do not survive a teardown. A cart
+  still in the browser is saved again on the next visit.
+- Checked: API tests against DynamoDB Local and Postgres; the storefront's cart code with a stand-in
+  server (guest merge, two devices, conflicts, sign-out, account switch, offline, lost reply);
+  `terraform validate`. Not checked: the real table on AWS, and two real devices.

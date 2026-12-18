@@ -33,6 +33,10 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      dynamodb:
+        image: amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+        ports:
+          - 54800:8000
     env:
       # Build-time public placeholders only; real values are injected by CodeBuild (AWS) or Render.
       NEXT_PUBLIC_FIREBASE_API_KEY: ci-placeholder
@@ -58,6 +62,7 @@ jobs:
         env:
           TEST_DB_HOST: 127.0.0.1
           TEST_DB_PORT: 54329
+          TEST_DYNAMODB_ENDPOINT: http://127.0.0.1:54800
         run: npm test -w @spaceborn/api
 
       - name: Build shared package, API and the three Next.js apps

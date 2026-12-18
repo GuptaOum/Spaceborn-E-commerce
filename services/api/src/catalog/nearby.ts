@@ -180,6 +180,34 @@ export async function countNearbyStores(db: Db, lat: number, lng: number): Promi
   return rows[0]?.n ?? 0;
 }
 
+/**
+ * The active products among `ids`, for showing a saved cart. Each has its best nearby offer; one that
+ * no store in range lists comes back with no stock and its MRP, so the cart can show it as unavailable.
+ */
+export async function cartProducts(db: Db, lat: number, lng: number, ids: string[]): Promise<NearbyOffer[]> {
+  if (!ids.length) return [];
+  const { rows } = await db.query(
+    `with ${NEARBY_CTE}
+     ${BEST_OFFER_SELECT} and p.id = any($3::uuid[])
+     order by p.id, (i.stock > 0) desc, n.km asc, i.price asc`,
+    [lat, lng, ids],
+  );
+  const found = new Set(rows.map((r) => r.id));
+  const missing = ids.filter((id) => !found.has(id));
+  if (!missing.length) return rows.map(withEta) as NearbyOffer[];
+  const elsewhere = await db.query(
+    `select ${PRODUCT_COLUMNS},
+            0 as "distanceKm", 0 as "prepMinutes", 0 as "nearbyStock", 0 as "storeCount", 0 as "offerCount",
+            null as "minPrice"
+       from products p
+       join categories c on c.id = p.category_id
+       cross join lateral (select p.mrp as price, 0 as stock) i
+      where p.is_active and p.id = any($1::uuid[])`,
+    [missing],
+  );
+  return [...rows, ...elsewhere.rows].map(withEta) as NearbyOffer[];
+}
+
 /** The best nearby offer for one product, or null when no store in range lists it. */
 export async function nearbyProduct(db: Db, lat: number, lng: number, productId: string): Promise<NearbyOffer | null> {
   const { rows } = await db.query(

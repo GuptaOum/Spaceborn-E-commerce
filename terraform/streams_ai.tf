@@ -129,6 +129,47 @@ data "aws_iam_policy_document" "backend_ai_memory" {
   }
 }
 
+# One item per signed-in shopper: product ids, quantities and a version that stops two devices
+# overwriting each other. Names, prices and stock stay in Postgres.
+resource "aws_dynamodb_table" "carts" {
+  name         = "${local.name}-carts"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "uid"
+
+  attribute {
+    name = "uid"
+    type = "S"
+  }
+
+  ttl {
+    attribute_name = "expiresAt"
+    enabled        = true
+  }
+
+  point_in_time_recovery {
+    enabled = var.environment == "prod"
+  }
+
+  server_side_encryption {
+    enabled = true
+  }
+
+  deletion_protection_enabled = var.environment == "prod" && !var.allow_teardown
+}
+
+data "aws_iam_policy_document" "backend_carts" {
+  statement {
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+    resources = [aws_dynamodb_table.carts.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "backend_carts" {
+  name   = "carts"
+  role   = aws_iam_role.backend_task.id
+  policy = data.aws_iam_policy_document.backend_carts.json
+}
+
 resource "aws_iam_role_policy" "backend_ai_memory" {
   name   = "ai-memory"
   role   = aws_iam_role.backend_task.id
@@ -326,6 +367,7 @@ locals {
     # Two hops is only sound because the ALB refuses /v1 requests that lack CloudFront's origin header (alb.tf).
     { name = "TRUST_PROXY_HOPS", value = local.cloudfront_enabled ? "2" : "1" },
     { name = "AI_MEMORY_TABLE", value = aws_dynamodb_table.ai_memory.name },
+    { name = "CARTS_TABLE", value = aws_dynamodb_table.carts.name },
     { name = "KAFKA_BROKERS", value = local.kafka_bootstrap },
     { name = "KAFKA_SSL", value = "true" },
     { name = "KAFKA_SASL", value = "aws-iam" },

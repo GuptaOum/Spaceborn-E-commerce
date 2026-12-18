@@ -116,6 +116,15 @@ resource "aws_vpc_endpoint" "s3" {
   tags              = { Name = "${local.name}-s3" }
 }
 
+# Free, and keeps cart and chat memory traffic off the NAT gateway.
+resource "aws_vpc_endpoint" "dynamodb" {
+  vpc_id            = aws_vpc.main.id
+  service_name      = "com.amazonaws.${var.aws_region}.dynamodb"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = aws_route_table.app[*].id
+  tags              = { Name = "${local.name}-dynamodb" }
+}
+
 resource "aws_route_table_association" "msk" {
   count          = length(aws_subnet.msk)
   subnet_id      = aws_subnet.msk[count.index].id
