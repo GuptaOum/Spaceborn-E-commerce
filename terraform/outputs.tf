@@ -104,3 +104,7 @@ output "migrate_command" {
 output "build_bucket" {
   value = aws_s3_bucket.build.bucket
 }
+
+output "cloudfront_enabled" {
+  value = local.cloudfront_enabled
+}

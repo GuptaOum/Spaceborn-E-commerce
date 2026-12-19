@@ -663,6 +663,10 @@ cmd_demo_check() {
   probe "Storefront home page" 200 "$base/"
   probe "Catalog near the Kanpur demo store" 200 "$base/v1/catalog/products?lat=26.4499&lng=80.3319&limit=5"
   probe "Recommendations refuse anonymous callers" 401 "$base/v1/me/recommendations?lat=26.4499&lng=80.3319"
+  probe "Saved carts refuse anonymous callers" 401 "$base/v1/me/cart?lat=26.4499&lng=80.3319"
+  if [[ "$(tf_output cloudfront_enabled)" == true ]]; then
+    if curl -sI --max-time 15 "$base/" | grep -qi '^via:.*cloudfront'; then ok "  ok    Storefront is served through CloudFront"; else warn "  FAIL  Storefront is not served through CloudFront"; failed=1; fi
+  fi
   probe "Admin API blocked at the public ALB" 403 "$base/v1/admin/stores"
   probe "Plain HTTP redirects to HTTPS" 301 "http://${base#https://}/"
   body="$(curl -s --max-time 15 "$base/v1/catalog/products?lat=26.4499&lng=80.3319&limit=5" || true)"

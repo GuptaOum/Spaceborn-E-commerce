@@ -21,7 +21,8 @@ Shopper (storefront, signed in, delivery location set to Kanpur):
 - [ ] Recommendation cards carry a reason chip; the shelves scroll sideways (arrows on desktop, swipe on a phone).
 - [ ] Add an item from a shelf: the button turns into a stepper; + and − change the quantity by one.
 - [ ] Cart page shows **You might have missed**, and it changes after adding a different item.
-- [ ] Search finds a product by name and by meaning (for example "distance sensor").
+- [ ] Cart sync: add an item on a phone, then open the shop on a laptop with the same account: the item is there. Change it on the laptop, go back to the phone tab: it updates. Sign out: the cart empties there, and comes back after signing in.
+- [ ] Search finds a product by name, and by meaning (for example "distance sensor") once the account has Bedrock quota for Titan embeddings.
 - [ ] Checkout places an order with simulated payment; the order page shows its status.
 
 Seller (Seller Hub at vendor.<domain>, a demo store account):
