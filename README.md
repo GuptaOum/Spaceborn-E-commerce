@@ -39,7 +39,7 @@ flowchart TD
     end
 
     subgraph Tier2["2. Edge & Front Door (AWS ap-south-1)"]
-        CF["⚡ CloudFront CDN (optional)<br/>• off until the AWS account is verified"]:::edge
+        CF["⚡ CloudFront CDN (optional)<br/>• on with enable_cloudfront = true"]:::edge
         ALB["🔀 Public Load Balancer (ALB)<br/>• HTTPS 443 ➔ Storefront<br/>• vendor.domain ➔ Vendor Hub<br/>• /v1/* ➔ Backend API"]:::ingress
     end
 
@@ -87,7 +87,7 @@ flowchart TD
 | Layer | What it is | What it does |
 |---|---|---|
 | Front door | Public ALB | HTTPS only (TLS 1.3; port 80 redirects). Sends shoppers to the storefront, `vendor.<domain>` to Seller Hub and `/v1/*` to the API. `/v1/admin*` is refused at the ALB. Port 8080 opens only on a stack with no certificate. |
-| Edge cache | CloudFront (optional) | Written in Terraform and switched off with `enable_cloudfront = false` until AWS verifies the account. The domain points at the ALB meanwhile. |
+| Edge cache | CloudFront (optional) | Written in Terraform, switched on with `enable_cloudfront = true` in `terraform.tfvars`. Off by default, because AWS must first enable CloudFront on a new account; the domain then points at the ALB. |
 | Compute | ECS Fargate | 9 services in private subnets with no public IPs, one container per task: 12 tasks at rest, up to 24 under load (table below). |
 | Admin | Internal ALB + SSM bastion | The admin panel is not reachable from the internet; `ops/spaceborn.sh tunnel` opens it through AWS SSM. No SSH, no port 22. |
 | Database | RDS PostgreSQL 16 + pgvector | Orders, catalog, stock and product embeddings. Multi-AZ is a Terraform switch (`db_multi_az`). |
@@ -335,7 +335,7 @@ ECS adds a task when average CPU passes 70% (`cpu_scale_target`) or, for the API
   - Public routes (search, uploads, unpaid checkouts, live streams) have limits.
   - What is left is mostly account work (root keys, history purge) and HTTPS details.
 - **Payments are simulated** during development (`payments_mock = true`). Put the Razorpay keys in Secrets Manager and set it to `false` before taking real orders.
-- **CloudFront** is waiting on AWS account verification. Once AWS approves it, set `enable_cloudfront = true` and run `up`.
+- **CloudFront** was enabled on the AWS account on 18 December 2026 and is set to be created by the next `up`. It has not run live yet.
 - Demo on Render: [spacebornecomdemo-1.onrender.com](https://spacebornecomdemo-1.onrender.com)
 
 ## What the product does

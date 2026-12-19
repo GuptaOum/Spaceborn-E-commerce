@@ -139,7 +139,7 @@ variable "storefront_max_count" {
 
 variable "enable_cloudfront" {
   type        = bool
-  description = "Front the public load balancer with CloudFront. Gives edge caching and HTTPS while no domain is attached. Off until AWS verifies the account for CloudFront."
+  description = "Front the public load balancer with CloudFront. Gives edge caching and HTTPS while no domain is attached. Off by default: a new AWS account must first be verified for CloudFront."
   default     = false
 }
 
