@@ -108,7 +108,7 @@ catalogRouter.get('/catalog/products', readLimit, searchLimit, async (req, res) 
       return;
     }
   }
-  const { products, searchMode } = await searchNearby(pool, {
+  const { products, searchMode, correctedQuery } = await searchNearby(pool, {
     lat: q.lat,
     lng: q.lng,
     query: rawQuery,
@@ -118,7 +118,7 @@ catalogRouter.get('/catalog/products', readLimit, searchLimit, async (req, res) 
     offset: q.offset,
   });
   const nearbyStores = await countNearbyStores(pool, q.lat, q.lng);
-  const body = { products, nearbyStores, serviceable: nearbyStores > 0, searchMode };
+  const body = { products, nearbyStores, serviceable: nearbyStores > 0, searchMode, correctedQuery };
   if (cacheKey) await cacheSet(cacheKey, body, 45);
   res.json(body);
 });

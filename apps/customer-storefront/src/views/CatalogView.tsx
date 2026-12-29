@@ -42,7 +42,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onSearchChange,
   onClearSearch,
 }) => {
-  const { searchResults, searchStatus, catalogStatus, catalogHasMore, catalogLoadingMore, loadMoreProducts } = useStore();
+  const { searchResults, correctedQuery, searchStatus, catalogStatus, catalogHasMore, catalogLoadingMore, loadMoreProducts } = useStore();
   const { categories: shelf, isAll, resolveCategory, inCategory } = useStorefront();
   const CATEGORIES = useMemo(() => [{ id: 'all', name: 'All Categories', icon: 'all', description: '' }, ...shelf], [shelf]);
   const activeCategory = isAll(selectedCategory) ? null : resolveCategory(selectedCategory);
@@ -280,8 +280,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         {isSearching && (
           <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
             <h1 className="text-lg sm:text-xl font-bold text-sb-ink min-w-0 truncate">
-              Results for <span className="text-sb-brand">“{initialSearchQuery.trim()}”</span>
+              Results for <span className="text-sb-brand">“{correctedQuery ?? initialSearchQuery.trim()}”</span>
             </h1>
+            {correctedQuery && <span className="text-xs text-sb-muted">Nothing matched “{initialSearchQuery.trim()}”</span>}
             <span className="text-xs text-sb-muted">{resultCountLabel}</span>
             {!showingAll && (
               <button

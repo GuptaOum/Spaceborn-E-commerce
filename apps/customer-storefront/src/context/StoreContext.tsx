@@ -44,6 +44,8 @@ interface StoreContextType {
   setSearchQuery: (query: string) => void;
   /** Ranked server results for `searchQuery` near the delivery location; null while not searching or on error. */
   searchResults: Product[] | null;
+  /** The spelling the server searched instead of `searchQuery`, when that one had a typo. */
+  correctedQuery: string | null;
   searchStatus: SearchStatus;
   selectedProduct: Product | null;
   setSelectedProduct: (product: Product | null) => void;
@@ -219,6 +221,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, [selectedCategory]);
 
   const [searchResults, setSearchResults] = useState<Product[] | null>(null);
+  const [correctedQuery, setCorrectedQuery] = useState<string | null>(null);
   const [searchStatus, setSearchStatus] = useState<SearchStatus>('idle');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
@@ -406,6 +409,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const q = searchQuery.trim();
     if (!hydrated || q.length < 2 || catalogStatus !== 'ready') {
       setSearchResults(null);
+      setCorrectedQuery(null);
       setSearchStatus('idle');
       return;
     }
@@ -414,13 +418,15 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const timer = setTimeout(async () => {
       try {
         const at = `lat=${location.latitude}&lng=${location.longitude}`;
-        const res = await api<{ products: CatalogOffer[] }>(`/catalog/products?${at}&q=${encodeURIComponent(q)}&limit=60`);
+        const res = await api<{ products: CatalogOffer[]; correctedQuery?: string | null }>(`/catalog/products?${at}&q=${encodeURIComponent(q)}&limit=60`);
         if (cancelled) return;
         setSearchResults(res.products.map(toProduct));
+        setCorrectedQuery(res.correctedQuery ?? null);
         setSearchStatus('ready');
       } catch {
         if (cancelled) return;
         setSearchResults(null);
+        setCorrectedQuery(null);
         setSearchStatus('error');
       }
     }, SEARCH_DEBOUNCE_MS);
@@ -555,6 +561,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     searchQuery,
     setSearchQuery: handleSetSearchQuery,
     searchResults,
+    correctedQuery,
     searchStatus,
     selectedProduct,
     setSelectedProduct,

@@ -722,9 +722,37 @@ describe('customer search', () => {
     expect(miss.status).toBe(200);
     expect(miss.body.products).toEqual([]);
 
+    expect(miss.body.correctedQuery).toBeNull();
+
     const browse = await call(null, 'GET', `/v1/catalog/products?${near}`);
     expect(browse.body.searchMode).toBeNull();
     expect(browse.body.products.length).toBeGreaterThan(0);
+  });
+
+  it('finds a product through a typo and says which spelling it used', async () => {
+    const search = (q: string) => call(null, 'GET', `/v1/catalog/products?${near}&q=${encodeURIComponent(q)}`);
+    const { rows } = await db.pool.query<{ name: string }>('select name from products where id = $1', [productId]);
+    const word = rows[0]!.name.toLowerCase().match(/\b[a-z]{5,}\b/)![0];
+    const typo = word.slice(0, -2) + word.at(-1) + word.at(-2);
+
+    const right = await search(word);
+    expect(right.body.correctedQuery).toBeNull();
+    expect(right.body.products.length).toBeGreaterThan(0);
+
+    const wrong = await search(typo);
+    expect(wrong.status).toBe(200);
+    expect(wrong.body.correctedQuery).toBe(word);
+    expect(wrong.body.products.map((p: { id: string }) => p.id)).toEqual(right.body.products.map((p: { id: string }) => p.id));
+  });
+
+  it('fixes common misspellings against the whole catalog, and leaves real words and part numbers alone', async () => {
+    const { correctSpelling } = await import('../src/catalog/spelling.js');
+    expect(await correctSpelling(db.pool, 'ardiuno uno')).toBe('arduino uno');
+    expect(await correctSpelling(db.pool, 'raspbery pi')).toBe('raspberry pi');
+    expect(await correctSpelling(db.pool, 'steper moter')).toBe('stepper motor');
+    expect(await correctSpelling(db.pool, 'arduino drone')).toBeNull();
+    expect(await correctSpelling(db.pool, 'motor with encoder')).toBeNull();
+    expect(await correctSpelling(db.pool, 'L299N')).toBeNull();
   });
 
   it('every seeded product has a search vector', async () => {

@@ -1,4 +1,4 @@
-import pg from 'pg';
+import { withLocalSetting } from '../db/localSetting.js';
 import type { Db } from '../db/pool.js';
 import { distanceSql } from '../lib/geo.js';
 import { LAT_WINDOW } from '../orders/fulfilment.js';
@@ -6,6 +6,7 @@ import { etaMinutes, MAX_ITEMS_PER_LINE } from '../orders/pricing.js';
 import { escapeLike } from '../routes/schemas.js';
 import { toPgVector } from './embeddings.js';
 import { embedQuery } from './search.js';
+import { correctSpelling } from './spelling.js';
 
 /**
  * What a shopper sees of a shop's stock and distance. Stock is capped at what one cart line may
@@ -83,22 +84,8 @@ const SHORTLIST_CTE = `
   )`;
 
 /** Runs a search; with a query vector, HNSW is asked for the whole vector shortlist, not its default 40. */
-async function runSearch(db: Db, sql: string, params: unknown[], withVector: boolean) {
-  if (!withVector || !(db instanceof pg.Pool)) return db.query(sql, params);
-  const c = await db.connect();
-  try {
-    await c.query('begin');
-    await c.query(`set local hnsw.ef_search = ${VECTOR_SHORTLIST}`);
-    const result = await c.query(sql, params);
-    await c.query('commit');
-    return result;
-  } catch (err) {
-    await c.query('rollback').catch(() => undefined);
-    throw err;
-  } finally {
-    c.release();
-  }
-}
+const runSearch = (db: Db, sql: string, params: unknown[], withVector: boolean) =>
+  withVector ? withLocalSetting(db, 'hnsw.ef_search', String(VECTOR_SHORTLIST), (c) => c.query(sql, params)) : db.query(sql, params);
 const SEARCH_JOINS = `
     cross join lateral (
       select case when $8::vector is not null and p.embedding_model = $9::text and p.text_embedding is not null
@@ -140,8 +127,25 @@ export interface NearbySearch {
   offset?: number;
 }
 
-/** Location-first retrieval: nothing outside the delivery radius of an online store is ever returned. */
+/**
+ * Location-first retrieval: nothing outside the delivery radius of an online store is ever returned.
+ * When no result matches the words as typed, the search runs once more with misspelled words fixed,
+ * and `correctedQuery` says what was searched instead.
+ */
 export async function searchNearby(db: Db, s: NearbySearch) {
+  const { keywordHit, ...asTyped } = await searchOnce(db, s);
+  const query = s.query?.trim();
+  if (query && !keywordHit) {
+    const correctedQuery = await correctSpelling(db, query);
+    if (correctedQuery) {
+      const { keywordHit: fixed, ...corrected } = await searchOnce(db, { ...s, query: correctedQuery });
+      if (fixed) return { ...corrected, correctedQuery };
+    }
+  }
+  return { ...asTyped, correctedQuery: null };
+}
+
+async function searchOnce(db: Db, s: NearbySearch) {
   const rawQuery = s.query?.trim() || null;
   const searchLike = rawQuery ? `%${escapeLike(rawQuery)}%` : null;
   const queryVector = rawQuery ? await embedQuery(rawQuery) : null;
@@ -166,13 +170,14 @@ export async function searchNearby(db: Db, s: NearbySearch) {
       queryVector ? toPgVector(queryVector.vector) : null, queryVector?.model ?? null, s.maxPrice ?? null],
     Boolean(queryVector),
   );
+  const keywordHit = rows.some((row) => row.kw_match);
   const products = rows.map((row) => {
     delete row.sem;
     delete row.kw_match;
     delete row.sem_rank;
     return withEta(row) as NearbyOffer;
   });
-  return { products, searchMode: rawQuery ? (queryVector ? ('hybrid' as const) : ('keyword' as const)) : null };
+  return { products, keywordHit, searchMode: rawQuery ? (queryVector ? ('hybrid' as const) : ('keyword' as const)) : null };
 }
 
 export async function countNearbyStores(db: Db, lat: number, lng: number): Promise<number> {
