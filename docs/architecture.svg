@@ -314,5 +314,5 @@
     <text class="sub" x="552" y="1006">private subnet</text>
     <text class="sub" x="660" y="1006">Tile colours follow the AWS architecture icon categories: networking, compute, database, storage, security, management, developer tools.</text>
   </g>
-  <text class="fl" x="40" y="1026">Not yet deployed: no CloudFront distribution and no Route 53 hosted zone, so the Next.js tasks serve every static asset through the load balancer and the public endpoints are plain HTTP.</text>
+  <text class="fl" x="40" y="1026">Not yet run live: CloudFront, now enabled on the account and created by the next start. The Route 53 zone and HTTPS certificates are ready.</text>
 </svg>

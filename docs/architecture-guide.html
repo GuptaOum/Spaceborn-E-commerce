@@ -136,13 +136,13 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <text x="212" y="84">optional, off for now</text><text x="212" y="234">/v1/admin* → 403</text><text x="212" y="684">via SSM bastion</text>
 <text x="422" y="84">Next.js 16</text><text x="422" y="174">Next.js 16</text><text x="422" y="326">Express, Firebase tokens,</text><text x="422" y="342">Drizzle, row-level security</text><text x="422" y="484">Python, Bedrock</text><text x="422" y="684">Next.js 16</text>
 <text x="662" y="254">Node: SES, refunds, relay</text><text x="662" y="404">Python Celery, reads S3</text><text x="662" y="544">dedupe, dead-letter</text>
-<text x="902" y="174">cache, Celery queue</text><text x="902" y="326">orders, outbox, stock,</text><text x="902" y="342">pgvector embeddings</text><text x="902" y="544">domain, ai, dead-letter</text><text x="902" y="684">photos, CAD files</text>
+<text x="902" y="174">cache, Celery queue</text><text x="902" y="326">orders, outbox, stock,</text><text x="902" y="342">pgvector embeddings</text><text x="902" y="544">5 event topics</text><text x="902" y="684">photos, CAD files</text>
 <text x="1102" y="238">pay, refund, webhook</text><text x="1102" y="334">handover codes</text>
 </g>
 </g>
 </svg>
-<div class="key"><span>request or data flow</span><span class="tx">the order's one transaction</span><span class="op">optional (CloudFront waits on AWS)</span></div>
-<figcaption>The API never calls email, payment or analytics services while a customer waits. It saves the change and an outbox event together in PostgreSQL; the outbox worker does the slow work afterwards. The copilot also keeps chat memory in DynamoDB, and Razorpay's signed webhook calls the API back when a payment completes.</figcaption>
+<div class="key"><span>request or data flow</span><span class="tx">the order's one transaction</span><span class="op">optional (CloudFront)</span></div>
+<figcaption>The API never calls email, payment or analytics services while a customer waits. It saves the change and an outbox event together in PostgreSQL; the outbox worker does the slow work afterwards. DynamoDB keeps signed-in carts and the copilot's chat memory, and Razorpay's signed webhook calls the API back when a payment completes.</figcaption>
 </figure>
 </section>
 
@@ -186,12 +186,12 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <section class="band" id="data">
 <h2>Where data lives</h2>
 <div class="grid">
-<div><h3>PostgreSQL 16 on RDS</h3><p>The source of truth: users, stores, catalog, stock, orders, payments, the outbox, and pgvector embeddings for similar-product search. Schema lives in plain SQL migrations.</p></div>
+<div><h3>PostgreSQL 16 on RDS</h3><p>The source of truth: users, stores, catalog, stock, orders, payments, the outbox, and pgvector embeddings for similar-product search. One search query combines keywords, meaning, distance and stock; if nothing matches, misspelled words are fixed and it runs once more. Each product's details are a flexible JSON field, so a motor and a battery can list different ones. Schema lives in plain SQL migrations.</p></div>
 <div><h3>RDS Proxy</h3><p>A managed connection pool in front of Postgres. Every API, worker and consumer task shares its warm connections, and it holds them open through a Multi-AZ failover. Migrations connect directly.</p></div>
 <div><h3>Redis on ElastiCache</h3><p>Catalog cache and rate limits, and the queue where CAD tasks wait for the Celery worker. Encrypted in transit (TLS, <code>rediss://</code>) and at rest. Losing it loses no orders.</p></div>
-<div><h3>Kafka on Amazon MSK</h3><p>Three topics: domain events, copilot usage, and dead letters. Events are kept, so a new consumer such as a recommendation engine can replay history.</p></div>
+<div><h3>Kafka on Amazon MSK</h3><p>Five topics: domain events, copilot usage, rider locations, shopper activity, and dead letters. Events are kept for a while, so a new consumer can replay recent history.</p></div>
 <div><h3>S3</h3><p>Private bucket for product photos and CAD files, written through short-lived pre-signed URLs.</p></div>
-<div><h3>DynamoDB</h3><p>The copilot's conversation memory.</p></div>
+<div><h3>DynamoDB</h3><p>Signed-in shoppers' carts, one item per account, so a cart follows them between devices; and the copilot's conversation memory. Prices and stock always come from Postgres.</p></div>
 <div><h3>Secrets Manager</h3><p>Database password, Razorpay keys and service tokens. Nothing secret is in the code or the images.</p></div>
 </div>
 </section>
@@ -251,10 +251,10 @@ bash ops/spaceborn.sh demo-check         # probe the live stack, then print the 
 bash ops/spaceborn.sh loadtest           # k6 from CodeBuild: latency, errors, how far the API scaled
 bash ops/spaceborn.sh tunnel             # open the admin panel through SSM
 bash down.sh                    # tear everything down except the image repositories</pre>
-<p><strong>Testing without AWS.</strong> GitHub Actions runs all 146 API tests against real Postgres with pgvector on every push, then builds every app, so the code is proven between demos while the stack stays down to save cost.</p>
+<p><strong>Testing without AWS.</strong> GitHub Actions runs all 234 API tests against real Postgres with pgvector on every push, then builds every app, so the code is proven between demos while the stack stays down to save cost.</p>
 <p><strong>How long it takes.</strong> The site works about 15&ndash;18 minutes after <code>up</code> starts, and the Kafka features join at about 28&ndash;32 (estimates). MSK, the slowest part at 20&ndash;30 minutes, lives in its own Terraform state and is created in the background while the database, Redis and services come up; until it is attached, events wait in the outbox. Images whose code has not changed since an earlier build are re-tagged in ECR instead of rebuilt, and the rest build while Terraform runs. <code>up --demo</code> uses single-AZ Postgres and Redis and one NAT gateway for cheaper practice runs. A full demo session with tests, click-through, the load test and teardown is about 2&ndash;2.5 hours. The dashboard, alarms and load-test numbers can only be shown during such a run.</p>
 <p><strong>Demo data.</strong> The seed places 120 delivered orders for 24 demo shoppers who follow a few buying habits (boards with sensors, motors with power), so recommendations show real &ldquo;bought together&rdquo; patterns on a fresh stack. Orders feed the recommender directly, never through Kafka, so nothing is counted twice. Before a demo, follow <code>ops/DEMO-CHECKLIST.md</code>: bring it up, run the tests, click through as shopper, seller and admin, take screenshots, tear it down.</p>
-<p>Locally, <code>npm run dev:api</code>, <code>dev:worker</code>, <code>dev:storefront</code>, <code>dev:vendor</code> and <code>dev:admin</code> start each part. CloudFront is written in Terraform but switched off until AWS verifies the account.</p>
+<p>Locally, <code>npm run dev:api</code>, <code>dev:worker</code>, <code>dev:storefront</code>, <code>dev:vendor</code> and <code>dev:admin</code> start each part. CloudFront is enabled on the AWS account and is created by the next <code>up</code>; it has not run live yet.</p>
 </section>
 </body>
 </html>

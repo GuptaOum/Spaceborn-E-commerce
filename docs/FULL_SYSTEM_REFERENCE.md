@@ -152,8 +152,9 @@ Every product card includes technical fields modeled after Robu.in:
 
 ### 4.2 Search Engine
 The catalog uses **PostgreSQL Full-Text Search (FTS)** combined with semantic vector ranking:
-- Automatic trigger `update_product_search_vector` on insert/update.
+- The search text is a generated column (`search_tsv`), so Postgres updates it on every insert and update.
 - Supports instant search queries (e.g. `"esp32 wroom"`, `"nema 17 stepper"`, `"lidar sensor"`).
+- Forgives typos: when nothing matches as typed, misspelled words are fixed against product names and the search runs once more (`services/api/src/catalog/spelling.ts`).
 
 ---
 
