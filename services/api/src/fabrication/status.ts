@@ -23,7 +23,7 @@ const TRANSITIONS: Record<FabStatus, Partial<Record<FabStatus, Actor[]>>> = {
   pending_payment: { in_production: ['system'], cancelled: ['customer', 'admin'], expired: ['system'] },
   in_production: { ready: ['vendor'], cancelled: ['vendor', 'admin'] },
   ready: { out_for_delivery: ['vendor'], cancelled: ['vendor', 'admin'] },
-  out_for_delivery: { delivered: ['vendor'], cancelled: ['vendor', 'admin'] },
+  out_for_delivery: { delivered: ['vendor', 'admin'], cancelled: ['vendor', 'admin'] },
   delivered: {},
   declined: {},
   cancelled: {},

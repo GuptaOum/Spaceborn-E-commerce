@@ -173,7 +173,8 @@ jobs.get('/jobs/:id', async (req, res) => {
 });
 
 jobs.post('/jobs/:id/accept', async (req, res) => {
-  res.json(await acceptQuote(parse(uuid, req.params.id), currentUser(req).uid));
+  const { quoteAmount } = parse(z.object({ quoteAmount: z.number().positive().optional() }), req.body ?? {});
+  res.json(await acceptQuote(parse(uuid, req.params.id), currentUser(req).uid, quoteAmount));
 });
 
 jobs.post('/jobs/:id/cancel', async (req, res) => {

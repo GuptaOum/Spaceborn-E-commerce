@@ -712,6 +712,21 @@ adminRouter.get('/fab-jobs/:id/files/:fileId', async (req, res) => {
   await streamFile(res, file);
 });
 
+// Same as for orders: closes a job the shop can no longer close itself, without refunding a part that arrived.
+adminRouter.post('/fab-jobs/:id/deliver', async (req, res) => {
+  const body = parse(z.object({ reason }), req.body);
+  const jobId = parse(uuid, req.params.id);
+  const city = await jobInScope(req, jobId);
+  const job = await transitionJob({
+    jobId,
+    to: 'delivered',
+    reason: body.reason,
+    actor: { role: 'admin', uid: currentUser(req).uid },
+  });
+  await audit(req, 'fabjob.deliver', { type: 'fab_job', id: jobId, city }, { reason: body.reason });
+  res.json({ job });
+});
+
 adminRouter.post('/fab-jobs/:id/cancel', async (req, res) => {
   const body = parse(z.object({ reason }), req.body);
   const jobId = parse(uuid, req.params.id);

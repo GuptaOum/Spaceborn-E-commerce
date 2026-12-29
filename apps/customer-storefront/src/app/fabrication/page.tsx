@@ -251,6 +251,7 @@ function JobCard({ job, onChange }: { job: FabJob; onChange: () => void }) {
       onChange();
     } catch (err) {
       alert((err as Error).message);
+      onChange(); // the refusal may be about something newer than this card, such as a changed quote
     } finally {
       setBusy(false);
     }
@@ -258,7 +259,10 @@ function JobCard({ job, onChange }: { job: FabJob; onChange: () => void }) {
 
   const acceptAndPay = () =>
     run(async () => {
-      const { payment } = await api<{ job: FabJob; payment: CheckoutPayment }>(`/fabrication/jobs/${job.id}/accept`, { method: 'POST' });
+      const { payment } = await api<{ job: FabJob; payment: CheckoutPayment }>(`/fabrication/jobs/${job.id}/accept`, {
+        method: 'POST',
+        body: { quoteAmount: job.quoteAmount ?? undefined },
+      });
       if (payment.provider === 'razorpay') {
         const result = await payWithRazorpay(payment, `Fabrication job #${job.jobNumber}`, {
           name: job.deliveryAddress.fullName,

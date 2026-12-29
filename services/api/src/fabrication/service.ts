@@ -343,7 +343,8 @@ async function jobPayment(jobId: string) {
   );
 }
 
-export async function acceptQuote(jobId: string, customerId: string) {
+/** `seenQuote` is the amount on the customer's screen; a quote the maker changed since is not accepted. */
+export async function acceptQuote(jobId: string, customerId: string, seenQuote?: number) {
   const customer: ActorContext = { role: 'customer', uid: customerId };
   const grandTotal = await withTransaction(async (c) => {
     const { rows } = await c.query(
@@ -358,6 +359,9 @@ export async function acceptQuote(jobId: string, customerId: string) {
     if (job.expired) throw conflict('This quote has expired. Ask the vendor for a new quote.');
 
     const quote = Number(job.quote_amount);
+    if (seenQuote !== undefined && toPaise(seenQuote) !== toPaise(quote)) {
+      throw new HttpError(409, 'quote_changed', `The maker changed the quote to ₹${quote.toFixed(2)}. Check it and accept again.`);
+    }
     const fee = deliveryFee(quote, Number(job.distance_km));
     const total = round2(quote + fee + PLATFORM_FEE);
     await ormFor(c)
@@ -437,7 +441,10 @@ export async function transitionJob(input: JobTransitionInput, db?: pg.PoolClien
 
     const from = job.status as FabStatus;
     if (!canTransitionJob(from, input.to, actor.role)) throw conflict(`Job cannot move from ${from} to ${input.to}`);
-    if (input.to === 'delivered') {
+    if (input.to === 'delivered' && actor.role === 'admin') {
+      // Support closes a delivery the shop cannot (suspended, or out of delivery codes).
+      if (!input.reason) throw unprocessable('reason_required', 'Say why support is marking this delivered');
+    } else if (input.to === 'delivered') {
       const code = typeof job.handover_otp === 'string' ? job.handover_otp : '';
       if (!code || !job.otp_live) throw conflict('The delivery code is not active. Send a new one to the customer from the job card.');
       const otp = input.otp ?? '';

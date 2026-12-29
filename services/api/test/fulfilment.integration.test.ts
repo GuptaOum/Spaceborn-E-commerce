@@ -192,6 +192,20 @@ describe('checkout without choosing a vendor', () => {
     expect(payments.rows[0].n).toBe(1);
   });
 
+  it('refuses to charge a total the customer did not see', async () => {
+    const items = [{ productId: productA, quantity: 1 }];
+    const preview = await call('kp-price:customer', 'POST', '/v1/catalog/resolve', { lat: address.latitude, lng: address.longitude, items });
+    const total: number = preview.body.pricing.grandTotal;
+    const stale = await call('kp-price:customer', 'POST', '/v1/orders', { items, address, expectedTotal: total - 1 }, idem());
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toMatchObject({ code: 'price_changed', details: { grandTotal: total } });
+    expect((await call('kp-price:customer', 'GET', '/v1/orders')).body.orders).toHaveLength(0);
+    const placed = await call('kp-price:customer', 'POST', '/v1/orders', { items, address, expectedTotal: total }, idem());
+    expect(placed.status).toBe(201);
+    const cancelled = await call('kp-price:customer', 'POST', `/v1/orders/${placed.body.order.id}/cancel`, { reason: 'Test cleanup' });
+    expect(cancelled.status).toBe(200);
+  });
+
   it('uses the closer store alone when it can supply the cart', async () => {
     const placed = await call('kp-cust:customer', 'POST', '/v1/orders', { items: [{ productId: productA, quantity: 1 }], address }, idem());
     expect(placed.status).toBe(201);

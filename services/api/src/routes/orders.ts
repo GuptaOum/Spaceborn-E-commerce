@@ -36,6 +36,7 @@ const placeOrderBody = z.object({
     .min(1)
     .max(40),
   address: deliveryAddress,
+  expectedTotal: z.number().positive().max(10_000_000).optional(),
 });
 
 ordersRouter.post('/', placeOrderLimiter, async (req, res) => {

@@ -64,6 +64,7 @@ export function CheckoutView({ onNavigate }: CheckoutViewProps) {
   }, [currentUser]);
 
   // Ask the server which nearby store would take this cart, so fees and ETA are exact before paying.
+  const [priceCheck, setPriceCheck] = useState(0);
   const cartKey = cart.map((i) => `${i.product.id}:${i.quantity}`).join(',');
   useEffect(() => {
     if (!cart.length) return;
@@ -80,7 +81,7 @@ export function CheckoutView({ onNavigate }: CheckoutViewProps) {
       })
       .finally(() => setResolving(false));
     return () => controller.abort();
-  }, [cartKey, location.latitude, location.longitude, cart.length]);
+  }, [cartKey, location.latitude, location.longitude, cart.length, priceCheck]);
 
   // A key stands for one cart and one address. Once either changes the next attempt is a new
   // checkout, and the unpaid one is cancelled so its stock and reservation are not left hanging.
@@ -161,6 +162,7 @@ export function CheckoutView({ onNavigate }: CheckoutViewProps) {
         idempotencyKey: idempotencyKey.current,
         body: {
           items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity })),
+          expectedTotal: resolution.pricing?.grandTotal,
           address: {
             fullName: address.fullName.trim(),
             phone: normalizePhone(address.phone),
@@ -197,6 +199,8 @@ export function CheckoutView({ onNavigate }: CheckoutViewProps) {
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         idempotencyKey.current = newIdempotencyKey();
+        // Show the new total before the shopper is asked to pay it.
+        if (error.code === 'price_changed') setPriceCheck((n) => n + 1);
         const details = error.details as { items?: { productId: string; reason?: string }[] } | undefined;
         if (details?.items?.length) {
           const split = details.items.filter((i) => i.reason === 'split_required').map((i) => i.productId);

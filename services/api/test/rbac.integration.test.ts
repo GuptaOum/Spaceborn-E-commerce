@@ -487,6 +487,33 @@ describe('fabrication services', () => {
     expect(delivered.body.job.status).toBe('delivered');
   });
 
+  it('accepts only the quote the customer saw, and lets support close a delivery with a reason', async () => {
+    const job = (await submitJob('fab-seen')).body.job;
+    const quote = (amount: number) => call(vendorBlr(), 'POST', `/v1/vendor/fab-jobs/${job.id}/quote`, { amount, readyInHours: 4 });
+    const accept = (quoteAmount: number) => call('fab-seen:customer', 'POST', `/v1/fabrication/jobs/${job.id}/accept`, { quoteAmount });
+    expect((await quote(300)).status).toBe(200);
+    expect((await quote(450)).status).toBe(200);
+    const stale = await accept(300);
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe('quote_changed');
+    expect((await accept(450)).status).toBe(200);
+    expect((await call('fab-seen:customer', 'POST', `/v1/fabrication/jobs/${job.id}/mock-pay`)).status).toBe(200);
+
+    const deliver = (who: string, body: object) => call(who, 'POST', `/v1/admin/fab-jobs/${job.id}/deliver`, body);
+    const reason = 'Customer confirmed by phone';
+    expect((await deliver('root-admin:admin', { reason })).status).toBe(409); // not dispatched yet
+    for (const to of ['ready', 'out_for_delivery']) {
+      expect((await call(vendorBlr(), 'POST', `/v1/vendor/fab-jobs/${job.id}/transition`, { to })).status, to).toBe(200);
+    }
+    expect((await deliver(vendorBlr(), { reason })).status).toBe(403);
+    expect((await deliver('root-admin:admin', {})).status).toBe(400);
+    const done = await deliver('root-admin:admin', { reason });
+    expect(done.status).toBe(200);
+    expect(done.body.job.status).toBe('delivered');
+    const log = await db.pool.query(`select 1 from admin_audit_log where action = 'fabjob.deliver'`);
+    expect(log.rowCount).toBe(1);
+  });
+
   it('cancelling a paid job queues a refund; customers cannot cancel once production starts', async () => {
     const job = (await submitJob('fab-e')).body.job;
     await call(vendorBlr(), 'POST', `/v1/vendor/fab-jobs/${job.id}/quote`, { amount: 800, readyInHours: 8 });

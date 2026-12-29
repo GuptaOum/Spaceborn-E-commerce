@@ -49,6 +49,29 @@ export function FabJobsTab() {
     { success: (msg) => msg as string },
   );
 
+  const [deliver] = useAction(
+    async (job: FabJob) => {
+      const reason = await prompt({
+        title: `Mark job #${job.jobNumber} delivered?`,
+        body: 'Only once you have confirmed with the customer that the parts reached them. This skips the delivery code and is recorded in the audit log.',
+        label: 'How it was confirmed',
+        minLength: 3,
+        multiline: true,
+        confirmLabel: 'Mark delivered',
+      });
+      if (!reason) return '';
+      setBusyId(job.id);
+      try {
+        await api(`/admin/fab-jobs/${job.id}/deliver`, { method: 'POST', body: { reason } });
+        jobs.mutate((list) => list?.filter((j) => j.id !== job.id) ?? list);
+        return `Job #${job.jobNumber} marked delivered`;
+      } finally {
+        setBusyId(null);
+      }
+    },
+    { success: (msg) => msg as string },
+  );
+
   const download = (job: FabJob, fileId: string, name: string) =>
     downloadFile(`/admin/fab-jobs/${job.id}/files/${fileId}`, name).catch((e: Error) => toast(e.message, 'error'));
 
@@ -89,6 +112,11 @@ export function FabJobsTab() {
                   </div>
                   {job.closeReason && <p className="mt-1 text-xs text-amber-700">{job.closeReason}</p>}
                 </div>
+                {job.status === 'out_for_delivery' && (
+                  <button disabled={busyId === job.id} onClick={() => void deliver(job)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 disabled:opacity-50">
+                    Mark delivered
+                  </button>
+                )}
                 {ADMIN_CAN_CANCEL.includes(job.status) && (
                   <button disabled={busyId === job.id} onClick={() => void cancel(job)} className="rounded-lg border border-red-300 px-3 py-1.5 text-sm font-semibold text-red-700 disabled:opacity-50">
                     {busyId === job.id ? 'Cancelling…' : 'Cancel'}

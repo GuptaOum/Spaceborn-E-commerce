@@ -34,6 +34,8 @@ export interface PlaceOrderInput {
   idempotencyKey: string;
   items: { productId: string; quantity: number }[];
   address: DeliveryAddress;
+  /** The total on the customer's Pay button. The order is refused if it would cost anything else. */
+  expectedTotal?: number;
 }
 
 export interface ActorContext {
@@ -266,6 +268,10 @@ async function writeSplit(c: Db, slices: StoreSlice[], input: PlaceOrderInput) {
     return { slice, items, fee };
   });
   const grandTotal = round2(itemsTotal + deliverySum + PLATFORM_FEE);
+  if (input.expectedTotal !== undefined && toPaise(input.expectedTotal) !== toPaise(grandTotal)) {
+    // Its own code, so placeOrder does not allocate again: that would only reach this total again.
+    throw new HttpError(409, 'price_changed', `The total is now ₹${grandTotal.toFixed(2)}. Check it and place the order again.`, { grandTotal });
+  }
   // Two in-flight requests with the same key both get here; the unique key lets the loser replay.
   const [checkout] = await ormFor(c)
     .insert(checkouts)
@@ -424,7 +430,7 @@ export async function placeOrder(input: PlaceOrderInput) {
         } catch (err) {
           await c.query('rollback to savepoint split');
           await c.query('release savepoint split');
-          const retryable = err instanceof HttpError && (err.status === 409 || err.code === 'store_unavailable');
+          const retryable = err instanceof HttpError && (err.code === 'conflict' || err.code === 'store_unavailable');
           if (!retryable || n === ATTEMPTS - 1) throw err;
         }
       }

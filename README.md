@@ -325,7 +325,7 @@ ECS adds a task when average CPU passes 70% (`cpu_scale_target`) or, for the API
 ## Current status
 
 - The AWS stack is **down** between demos: MSK, Multi-AZ RDS, RDS Proxy and two NAT gateways bill every hour it runs. `spaceborn.sh up` brings it back with the latest code and demo data, and [`ops/DEMO-CHECKLIST.md`](ops/DEMO-CHECKLIST.md) is the run sheet.
-- **Tested without AWS:** the whole API suite (243 tests, 29 files) runs against real Postgres with pgvector and DynamoDB Local on every push in GitHub Actions, and on CodeBuild with `ops/spaceborn.sh test`. It covers recommendations, row-level security, the outbox, the consumer groups, per-service database logins and request tracing. CI then builds every app.
+- **Tested without AWS:** the whole API suite (245 tests, 29 files) runs against real Postgres with pgvector and DynamoDB Local on every push in GitHub Actions, and on CodeBuild with `ops/spaceborn.sh test`. It covers recommendations, row-level security, the outbox, the consumer groups, per-service database logins and request tracing. CI then builds every app.
 - **Proven only by a live run, not yet done:** the CloudWatch dashboard and alarms, the load-test numbers and autoscaling, RDS Proxy and Redis TLS in place, and the recommendation shelves in a browser.
 - **Time to bring it up** (estimates): the site works about 15–18 minutes into `up`, and the Kafka features join at about 28–32 (see "How `up` stays fast" above). A full demo session with tests, the click-through, the 11-minute load test and teardown (`destroy`, 15–25 minutes) is about 1.5–2 hours.
 - **Security review** (December 2026): a source review of the stack and services, with fixes. Findings, fixes, what is still open and how to carry on are in [`docs/security-review/`](docs/security-review/README.md). In short:
@@ -347,4 +347,5 @@ ECS adds a task when average CPU passes 70% (`cpu_scale_target`) or, for the API
 - Search forgives typos: "ardiuno" finds Arduino boards, and the page says which spelling it used. It tries the words as typed first, and never "corrects" a part number such as L298N (`services/api/src/catalog/spelling.ts`).
 - Sellers see unmet copilot searches inside their delivery radius.
 - A fabrication upload can show an instant estimate; the maker sends the real quote and the customer pays only after accepting it.
-- Listed prices are what checkout charges. There is no volume discount and no GST tax invoice yet.
+- Listed prices are what checkout charges. If the total, or a maker's quote, changed since the customer saw it, nothing is charged until they have seen the new amount.
+- When a shop cannot close a delivery, an admin can mark an order or print job delivered. It needs a reason and goes in the audit log. There is no volume discount and no GST tax invoice yet.
