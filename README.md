@@ -6,7 +6,7 @@
 [![Next.js 16](https://img.shields.io/badge/Next.js-16_Turbopack-black?logo=next.js&logoColor=white)](https://nextjs.org)
 [![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16_Multi--AZ-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Terraform](https://img.shields.io/badge/Terraform-1.10_IaC-844FBA?logo=terraform&logoColor=white)](https://www.terraform.io)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
 ---
 
@@ -75,7 +75,7 @@ flowchart TD
     VENDOR --> API
 
     API -->|Read / Write| RDS
-    API -->|Pre-signed URLs| S3
+    API -->|Checked uploads| S3
     
     API -->|Chat| COPILOT
     API -->|Analyse uploads| CAD
@@ -86,7 +86,7 @@ flowchart TD
 
 | Layer | What it is | What it does |
 |---|---|---|
-| Front door | Public ALB | HTTPS only (TLS 1.3; port 80 redirects). Sends shoppers to the storefront, `vendor.<domain>` to Seller Hub and `/v1/*` to the API. `/v1/admin*` is refused at the ALB. Port 8080 opens only on a stack with no certificate. |
+| Front door | Public ALB | HTTPS only (TLS 1.2 and 1.3; port 80 redirects). Sends shoppers to the storefront, `vendor.<domain>` to Seller Hub and `/v1/*` to the API. `/v1/admin*` is refused at the ALB. Port 8080 opens only on a stack with no certificate. |
 | Edge cache | CloudFront (optional) | Written in Terraform, switched on with `enable_cloudfront = true` in `terraform.tfvars`. Off by default, because AWS must first enable CloudFront on a new account; the domain then points at the ALB. |
 | Compute | ECS Fargate | 9 services in private subnets with no public IPs, one container per task: 12 tasks at rest, up to 24 under load (table below). |
 | Admin | Internal ALB + SSM bastion | The admin panel is not reachable from the internet; `ops/spaceborn.sh tunnel` opens it through AWS SSM. No SSH, no port 22. |
@@ -102,7 +102,7 @@ flowchart TD
 - **Transactional outbox.** A change and its events are written in one Postgres transaction; the worker delivers the events, so a slow email or refund never fails a checkout.
 - **Drizzle ORM.** Plain reads and writes use Drizzle with types from `src/db/schema.ts`. Locking reads, pgvector and fuzzy search, bulk `unnest` writes and the geo queries stay as SQL on purpose. The SQL files in `services/api/migrations` remain the schema source of truth.
 - **Row-level security.** Orders and payments have Postgres policies (`migrations/018`). Each transaction names its caller with `set_config('app.role' / 'app.uid' / 'app.store_id')`, so a customer query sees only that customer's orders and a vendor query only its store's, even without a `where` clause. The worker, webhooks and admins run as the system.
-- **Auth on every route.** A test scans every API route and fails the build if one has no auth guard. Regional admins see only their own cities.
+- **Auth on every route.** A test scans every API route and fails the build if one has no auth guard. The 15 that are public on purpose (catalog, location search, the signed payment webhook) are named on a list in that test. Regional admins see only their own cities.
 - **Event streams (Amazon MSK).** Five topics and five consumer groups, one per job, each with its own offsets, inbox dedupe and dead letters. Rider pings go through `rider-locations` (keyed by order, 6 partitions) to a `rider-tracking` group in its own service, which saves the newest position per order and pushes it to the customer's map. A `seller-alerts` group turns paid orders into "New order!" toasts in Seller Hub over a live stream. A `trending` group counts product views and purchases into five-minute buckets per area for the "Trending near you" shelf. Design and guarantees: [`docs/event-streams.md`](docs/event-streams.md).
 - **Recommendations (Bayesian).** The `recommender` consumer group folds every paid order into count tables (`migrations/019`). `GET /v1/me/recommendations?lat&lng&cart=` ranks nearby in-stock products by a naive-Bayes score: category taste (Dirichlet), usual price range (log-normal), "bought together" with the cart or past orders (Beta-smoothed lift) and popularity. Each term starts at the population average and shifts toward the customer as they order. The storefront shows them as sideways-scrolling shelves: "Buy again" and "Recommended for you" on the home page and "You might have missed" in the cart, each card with a reason chip, delivery time and one-tap Add. Code: `services/api/src/recommend`, `apps/customer-storefront/src/components/RecommendedRail.tsx`.
 - **Payments.** Razorpay webhooks are verified by signature; refunds are recorded in a ledger so a retry never pays twice.
@@ -290,7 +290,7 @@ bash ops/spaceborn.sh deploy       # restarts the services so they read those se
 
 #### Free, with AWS off
 
-`npm run dev` runs the apps on your computer (see "Running it locally" above) and needs no AWS stack.
+`npm run dev:api`, `dev:storefront`, `dev:vendor` and `dev:admin` run each part on your computer (see "Running it locally" above) and needs no AWS stack.
 
 **How `up` stays fast.** Three things run side by side instead of one after another:
 
@@ -325,12 +325,12 @@ ECS adds a task when average CPU passes 70% (`cpu_scale_target`) or, for the API
 ## Current status
 
 - The AWS stack is **down** between demos: MSK, Multi-AZ RDS, RDS Proxy and two NAT gateways bill every hour it runs. `spaceborn.sh up` brings it back with the latest code and demo data, and [`ops/DEMO-CHECKLIST.md`](ops/DEMO-CHECKLIST.md) is the run sheet.
-- **Tested without AWS:** the whole API suite (234 tests, 26 files) runs against real Postgres with pgvector and DynamoDB Local on every push in GitHub Actions, and on CodeBuild with `ops/spaceborn.sh test`. It covers recommendations, row-level security, the outbox, the consumer groups, per-service database logins and request tracing. CI then builds every app.
+- **Tested without AWS:** the whole API suite (243 tests, 29 files) runs against real Postgres with pgvector and DynamoDB Local on every push in GitHub Actions, and on CodeBuild with `ops/spaceborn.sh test`. It covers recommendations, row-level security, the outbox, the consumer groups, per-service database logins and request tracing. CI then builds every app.
 - **Proven only by a live run, not yet done:** the CloudWatch dashboard and alarms, the load-test numbers and autoscaling, RDS Proxy and Redis TLS in place, and the recommendation shelves in a browser.
 - **Time to bring it up** (estimates): the site works about 15–18 minutes into `up`, and the Kafka features join at about 28–32 (see "How `up` stays fast" above). A full demo session with tests, the click-through, the 11-minute load test and teardown (`destroy`, 15–25 minutes) is about 1.5–2 hours.
 - **Security review** (December 2026): a source review of the stack and services, with fixes. Findings, fixes, what is still open and how to carry on are in [`docs/security-review/`](docs/security-review/README.md). In short:
   - Kafka clients sign in with IAM and Redis needs an AUTH token.
-  - Each service has its own database login, so row-level security and grants apply to it. The API serves requests on a login with no implicit system access: an orders, payments, order items, status history, checkouts or refunds query that does not name its customer, store, admin or the system sees nothing.
+  - The API, the CAD worker, and the background services (worker, consumer, rider stream) sign in to Postgres with three separate logins, so row-level security and grants apply to each. The API serves requests on a login with no implicit system access: an orders, payments, order items, status history, checkouts or refunds query that does not name its customer, store, admin or the system sees nothing.
   - ECS Exec is off, and with CloudFront on the API only answers requests that came through it.
   - Public routes (search, uploads, unpaid checkouts, live streams) have limits.
   - What is left is mostly account work (root keys, history purge) and HTTPS details.

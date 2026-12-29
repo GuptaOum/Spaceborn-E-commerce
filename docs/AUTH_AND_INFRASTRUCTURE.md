@@ -56,19 +56,19 @@ The platform operates as a monorepo (npm workspaces) with 3 client-facing fronte
 
 ### 2.2 Load Balancers & Ingress Security
 - **Public ALB (`spaceborn-prod-public`):**
-  - **Port 80 (HTTP / CloudFront):** Routes `/` and `/_next/*` to `customer-storefront`. Routes `/v1/*` to `api`.
-  - **Port 8080 (HTTP):** Routes directly to `vendor-hub`.
+  - **Port 443 (HTTPS):** `vendor.<domain>` goes to `vendor-hub`, `/v1/*` to `api`, everything else to `customer-storefront`.
+  - **Port 80** only redirects to HTTPS. Port 8080 opens only on a stack that has no certificate.
   - **Strict Security Rule:** Any incoming request matching `/v1/admin/*` is **explicitly blocked (HTTP 403 Forbidden)** at the public load balancer rule level.
 - **Internal Admin ALB (`spaceborn-prod-admin`):**
   - Located in private subnets with zero public IP addresses.
   - Serves `admin-panel` on Port 80 and internal `/v1/*` API routes.
-  - Can **only** be accessed via an encrypted AWS Systems Manager (SSM) port-forwarding session through the Bastion EC2 host (`i-0a2072cfc13d7a3fc`).
+  - Can **only** be accessed via an encrypted AWS Systems Manager (SSM) port-forwarding session through the Bastion EC2 host.
 - **AWS CloudFront Distribution:**
   - Fronts the Public ALB to provide worldwide edge caching, HTTPS termination, and DDoS protection.
 
 ### 2.3 Storage, Registry & Compute
 - **AWS RDS PostgreSQL 16:**
-  - `db.t4g.micro` with `gp3` encrypted storage.
+  - `db.t4g.medium`, Multi-AZ, with `gp3` encrypted storage, behind RDS Proxy.
   - Stores all relational data: users, stores, inventory, orders, payments, fabrication jobs, and semantic search vector embeddings.
 - **AWS S3 (`spaceborn-uploads-*`):**
   - Private, KMS-encrypted, versioned bucket with public access blocked.
@@ -83,7 +83,7 @@ The platform operates as a monorepo (npm workspaces) with 3 client-facing fronte
 - **`ops/spaceborn.sh deploy`**: Cloud-packages source, triggers CodeBuild, updates task definitions, and performs zero-downtime rolling ECS container deployments.
 - **`ops/spaceborn.sh tunnel admin`**: Automatically boots the Bastion EC2 host and forwards `http://localhost:8080` to the private Admin ALB.
 - **`ops/spaceborn.sh stop`**: Scales ECS tasks to 0 and stops RDS and Bastion to pause compute costs.
-- **`down.sh`**: 1-click total infrastructure wipe via `terraform destroy -auto-approve`, deleting all 98 AWS cloud resources down to $0.00. The two CloudFront distributions are released from state first and re-adopted by `up`, so the public URLs never change.
+- **`down.sh`**: The same as `ops/spaceborn.sh destroy`, without asking first. What it keeps, and the small cost left, is listed in the main README. The two CloudFront distributions are released from state first and re-adopted by `up`, so the public URLs never change.
 
 ### 2.5 Pre-deploy Quality Gate
 Run these before `ops/spaceborn.sh deploy`; every production bug found so far would have been caught by one of them:
@@ -131,7 +131,7 @@ Spaceborn uses **Firebase Authentication** on the client side for identity verif
 
 ### 4.1 Customer (`role = 'customer'`)
 - **Access Point:**
-  - Production: `https://d2w4nxdybzrkls.cloudfront.net`
+  - Production: `https://<domain>`
   - Local Dev: `http://localhost:3000`
 - **Who Signs In:** General buyers, engineers, makers, and students.
 - **Sign-In Method:**
@@ -150,7 +150,7 @@ Spaceborn uses **Firebase Authentication** on the client side for identity verif
 
 ### 4.2 Vendor / Seller (`role = 'vendor'`)
 - **Access Point:**
-  - Production: `http://spaceborn-dev-public-23263253.ap-south-1.elb.amazonaws.com:8080`
+  - Production: `https://vendor.<domain>`
   - Local Dev: `http://localhost:3001`
 - **Who Signs In:** Local electronics shops, component distributors, and 3D printing/CNC workshops.
 - **Sign-In Method:**
@@ -170,7 +170,7 @@ Spaceborn uses **Firebase Authentication** on the client side for identity verif
   - Manage product inventory, stock levels, and city pricing.
   - View incoming electronics orders and mark them as packed / dispatched.
   - Review customer 3D printing & CNC requests, inspect CAD specs, and issue custom INR price quotes.
-  - Input the customer's delivery OTP to complete orders and release funds.
+  - Input the customer's delivery OTP to complete orders. (The platform has no seller payout step yet.)
 
 ---
 
@@ -187,15 +187,11 @@ Spaceborn uses **Firebase Authentication** on the client side for identity verif
   3. Open your browser to `http://localhost:8080`.
 - **Sign-In Method:**
   - Clicks **Sign in with Google** (or email/password) using an authorized administrator account.
-- **Dual-Layer Authorization Engine:**
-  To guarantee that administrators are never locked out even if third-party Firebase Admin credentials are unset:
-  1. **Frontend Guard (`apps/admin-panel` & `packages/web-core`):**
-     - Checks `ADMIN_EMAILS` from environment configuration (`process.env.NEXT_PUBLIC_ADMIN_EMAILS`).
-     - Automatically elevates matching sessions to `role = 'admin'`.
-  2. **Backend API Guard (`services/api/src/auth.ts`):**
+- **Who counts as an admin:**
+  Only the API decides, never the browser (`services/api/src/auth.ts`):
      - `requireAdmin` reads the `admin_members` table (migration 005) by token email on every request, so adding or
        removing a teammate takes effect on their next call. Token claims are never trusted for admin.
-     - Root break-glass administrators are configured in code via `ADMIN_EMAILS` and pre-seeded into `admin_members`.
+     - The founding owner comes from the API's `ADMIN_EMAILS` setting and works even without an `admin_members` row.
      - Decoupled from `FIREBASE_SERVICE_ACCOUNT_JSON` so it never crashes with credential errors.
 - **Admin team (multi-admin, per-city):**
   - `admin_members(email, regions text[], is_owner)`. `regions` is a list of lower-cased store cities; `null` = all regions.
@@ -220,8 +216,8 @@ Spaceborn uses **Firebase Authentication** on the client side for identity verif
 | Feature | Customer Storefront | Vendor Hub | Admin Panel |
 | :--- | :--- | :--- | :--- |
 | **Target User** | Buyers & Makers | Store Owners & Machinists | Platform Administrators |
-| **Network Path** | CloudFront CDN / Public ALB | Public ALB Port 8080 | Internal ALB via SSM Tunnel |
-| **Default Port** | `3000` | `3001` (ALB: `8080`) | `3002` (Tunnel: `8080`) |
+| **Network Path** | CloudFront CDN / Public ALB | CloudFront CDN / Public ALB (`vendor.` domain) | Internal ALB via SSM Tunnel |
+| **Default Port** | `3000` | `3001` | `3002` (Tunnel: `8080`) |
 | **Auth Provider** | Firebase Auth (Google) | Firebase Auth (Google) | Firebase Auth (Google) |
 | **Primary Identifier**| Any email | Store Owner Email | Configured in `ADMIN_EMAILS` |
 | **Authoritative Check**| PostgreSQL `users` | PostgreSQL `stores.owner_id` | PostgreSQL `admin_members` (+ break-glass owner) |

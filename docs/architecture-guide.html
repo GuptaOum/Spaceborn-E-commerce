@@ -109,7 +109,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <text x="960" y="244" text-anchor="middle">emails</text>
 <text x="800" y="452" text-anchor="middle">relay events</text>
 <text x="858" y="545">reads</text>
-<text x="742" y="662" text-anchor="middle">pre-signed upload URLs</text>
+<text x="742" y="662" text-anchor="middle">uploads, checked first</text>
 <text x="856" y="440" transform="rotate(-90 856 440)">insights tables</text>
 </g>
 <g font-family="Inter,sans-serif">
@@ -133,7 +133,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 </g>
 <g font-size="11.5" fill="#b9a9c4">
 <text x="32" y="114">browser, phone</text><text x="32" y="241">Seller Hub</text><text x="32" y="684">SSM session</text>
-<text x="212" y="84">optional, off for now</text><text x="212" y="234">/v1/admin* → 403</text><text x="212" y="684">via SSM bastion</text>
+<text x="212" y="84">on from the next start</text><text x="212" y="234">/v1/admin* → 403</text><text x="212" y="684">via SSM bastion</text>
 <text x="422" y="84">Next.js 16</text><text x="422" y="174">Next.js 16</text><text x="422" y="326">Express, Firebase tokens,</text><text x="422" y="342">Drizzle, row-level security</text><text x="422" y="484">Python, Bedrock</text><text x="422" y="684">Next.js 16</text>
 <text x="662" y="254">Node: SES, refunds, relay</text><text x="662" y="404">Python Celery, reads S3</text><text x="662" y="544">dedupe, dead-letter</text>
 <text x="902" y="174">cache, Celery queue</text><text x="902" y="326">orders, outbox, stock,</text><text x="902" y="342">pgvector embeddings</text><text x="902" y="544">5 event topics</text><text x="902" y="684">photos, CAD files</text>
@@ -141,8 +141,8 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 </g>
 </g>
 </svg>
-<div class="key"><span>request or data flow</span><span class="tx">the order's one transaction</span><span class="op">optional (CloudFront)</span></div>
-<figcaption>The API never calls email, payment or analytics services while a customer waits. It saves the change and an outbox event together in PostgreSQL; the outbox worker does the slow work afterwards. DynamoDB keeps signed-in carts and the copilot's chat memory, and Razorpay's signed webhook calls the API back when a payment completes.</figcaption>
+<div class="key"><span>request or data flow</span><span class="tx">the order's one transaction</span><span class="op">CloudFront, not run live yet</span></div>
+<figcaption>Checkout makes one outside call, to create the Razorpay order. Email, refunds and analytics never keep a customer waiting: the API saves the change and an outbox event together in PostgreSQL, and the outbox worker does the slow work afterwards. DynamoDB keeps signed-in carts and the copilot's chat memory, and Razorpay's signed webhook calls the API back when a payment completes.</figcaption>
 </figure>
 </section>
 
@@ -190,7 +190,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <div><h3>RDS Proxy</h3><p>A managed connection pool in front of Postgres. Every API, worker and consumer task shares its warm connections, and it holds them open through a Multi-AZ failover. Migrations connect directly.</p></div>
 <div><h3>Redis on ElastiCache</h3><p>Catalog cache and rate limits, and the queue where CAD tasks wait for the Celery worker. Encrypted in transit (TLS, <code>rediss://</code>) and at rest. Losing it loses no orders.</p></div>
 <div><h3>Kafka on Amazon MSK</h3><p>Five topics: domain events, copilot usage, rider locations, shopper activity, and dead letters. Events are kept for a while, so a new consumer can replay recent history.</p></div>
-<div><h3>S3</h3><p>Private bucket for product photos and CAD files, written through short-lived pre-signed URLs.</p></div>
+<div><h3>S3</h3><p>Private bucket for product photos and CAD files. Uploads go to the API, which checks the sign-in, type and size and then writes them to S3.</p></div>
 <div><h3>DynamoDB</h3><p>Signed-in shoppers' carts, one item per account, so a cart follows them between devices; and the copilot's conversation memory. Prices and stock always come from Postgres.</p></div>
 <div><h3>Secrets Manager</h3><p>Database password, Razorpay keys and service tokens. Nothing secret is in the code or the images.</p></div>
 </div>
@@ -219,7 +219,7 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <div><h3>What it learns from</h3><p>Past paid orders (items, categories, unit prices), which products are bought together across all customers, and the cart the shopper has right now, sent by the page.</p></div>
 <div><h3>How it scores (Bayes)</h3><p>A naive-Bayes posterior with four terms: category taste (Dirichlet), usual price range (log-normal), &ldquo;bought together&rdquo; lift (Beta-smoothed), and popularity. Each starts at the population average, so a new customer gets sensible picks, and moves toward their own history as orders arrive.</p></div>
 <div><h3>What the shopper sees</h3><p>Quick-commerce shelves that scroll sideways: &ldquo;Buy again&rdquo; and &ldquo;Recommended for you&rdquo; under the home banner, and &ldquo;You might have missed&rdquo; in the cart, refreshed as items are added. Each card shows a reason chip (bought together, for you, your budget, popular nearby), the delivery time and a one-tap Add that turns into a stepper. At most three per category, and only products a store near them has in stock.</p></div>
-<div><h3>Privacy kept</h3><p>The tables hold ids and counts only, never addresses or payment details. Replaying the domain-events topic rebuilds them from scratch.</p></div>
+<div><h3>Privacy kept</h3><p>The tables hold ids and counts only, never addresses or payment details. Kafka keeps seven days of events, so the topic can replay recent history but not rebuild the tables from the first order.</p></div>
 </div>
 </section>
 
@@ -228,13 +228,13 @@ pre{overflow-x:auto;background:var(--box);padding:14px;border-radius:8px;font-si
 <div class="grid">
 <div><h3>Seeing it run</h3><p>Every request gets an id that rides on its log lines, its outbox events and their Kafka headers, so one search follows an order through the API, the worker and the consumer. Alarms cover API errors and p95 latency, unhealthy tasks, the database, given-up outbox events and dead letters; one CloudWatch dashboard walks the architecture tier by tier (load balancer, the 9 Fargate services, Postgres, RDS Proxy and Redis, Kafka brokers and consumer lag, NAT traffic) with every alarm's state on top and log tables keyed by requestId. A k6 load test run from CodeBuild proves the autoscaling with numbers.</p></div>
 <div><h3>Zero-downtime design</h3><p>Two Availability Zones, at least two API and storefront tasks, rolling deploys that start new tasks before stopping old ones and roll back on their own if the new ones fail, ALB health checks, scaling on CPU and on requests per task, connection draining, and RDS Multi-AZ behind RDS Proxy.</p></div>
-<div><h3>Network</h3><p>Only the public ALB has internet access, on 80 (redirects to HTTPS) and 443 with TLS 1.3. Seller Hub is HTTPS too, at <code>vendor.</code> the domain. Apps, workers and data sit in private subnets with no public IPs. No SSH anywhere; admins use SSM.</p></div>
-<div><h3>Every route guarded</h3><p>A test lists every API route and fails the build if one has no auth guard. <code>/v1/admin*</code> is refused at the ALB as well.</p></div>
+<div><h3>Network</h3><p>Only the public ALB has internet access, on 80 (redirects to HTTPS) and 443 with TLS 1.2 or 1.3. Seller Hub is HTTPS too, at <code>vendor.</code> the domain. Apps, workers and data sit in private subnets with no public IPs. No SSH anywhere; admins use SSM.</p></div>
+<div><h3>Every route guarded</h3><p>A test lists every API route and fails the build if one has no auth guard, except 15 that are public on purpose (the catalog, for example) and named on a reviewed list. <code>/v1/admin*</code> is refused at the ALB as well.</p></div>
 <div><h3>Row-level security</h3><p>Postgres itself filters orders and payments to the calling customer or store, using per-transaction settings. A missing <code>where</code> clause still leaks nothing.</p></div>
 <div><h3>Money</h3><p>Signed Razorpay webhooks, idempotency keys on checkout, and a refund ledger so retries never pay twice. In the current development stage checkout uses simulated payments; real Razorpay keys switch it off.</p></div>
 <div><h3>Regions</h3><p>A regional admin sees only their own cities' stores, products and orders.</p></div>
 <div><h3>Encryption everywhere</h3><p>TLS from the browser to the ALB, from the apps to Postgres (through RDS Proxy), to Redis and to Kafka. The database, Redis, S3 and secrets are encrypted at rest.</p></div>
-<div><h3>Every service signs in</h3><p>Kafka clients sign in with IAM and Redis needs an AUTH token, so being inside the network is not enough. Each service has its own Postgres login with only the grants it needs, so row-level security applies to it. ECS Exec is off; with CloudFront on, the load balancer serves the API only to requests carrying CloudFront&rsquo;s secret header.</p></div>
+<div><h3>Every service signs in</h3><p>Kafka clients sign in with IAM and Redis needs an AUTH token, so being inside the network is not enough. Postgres has three service logins, each with only the grants it needs: one for the API, one for the CAD worker, and one shared by the worker, consumer and rider stream. Row-level security applies to all of them. ECS Exec is off; with CloudFront on, the load balancer serves the API only to requests carrying CloudFront&rsquo;s secret header.</p></div>
 <div><h3>Limits on public routes</h3><p>Guest search, product views, uploads, image decoding, unpaid checkouts and live streams all have per-client and per-task limits, so one caller cannot run up the Bedrock bill or exhaust memory and database connections.</p></div>
 <div><h3>Privacy in streams</h3><p>Only ids and status changes go to Kafka; handover codes and payment ids never leave the database.</p></div>
 </div>
@@ -251,7 +251,7 @@ bash ops/spaceborn.sh demo-check         # probe the live stack, then print the 
 bash ops/spaceborn.sh loadtest           # k6 from CodeBuild: latency, errors, how far the API scaled
 bash ops/spaceborn.sh tunnel             # open the admin panel through SSM
 bash down.sh                    # tear everything down except the image repositories</pre>
-<p><strong>Testing without AWS.</strong> GitHub Actions runs all 234 API tests against real Postgres with pgvector on every push, then builds every app, so the code is proven between demos while the stack stays down to save cost.</p>
+<p><strong>Testing without AWS.</strong> GitHub Actions runs all 243 API tests against real Postgres with pgvector on every push, then builds every app, so the code is proven between demos while the stack stays down to save cost.</p>
 <p><strong>How long it takes.</strong> The site works about 15&ndash;18 minutes after <code>up</code> starts, and the Kafka features join at about 28&ndash;32 (estimates). MSK, the slowest part at 20&ndash;30 minutes, lives in its own Terraform state and is created in the background while the database, Redis and services come up; until it is attached, events wait in the outbox. Images whose code has not changed since an earlier build are re-tagged in ECR instead of rebuilt, and the rest build while Terraform runs. <code>up --demo</code> uses single-AZ Postgres and Redis and one NAT gateway for cheaper practice runs. A full demo session with tests, click-through, the load test and teardown is about 2&ndash;2.5 hours. The dashboard, alarms and load-test numbers can only be shown during such a run.</p>
 <p><strong>Demo data.</strong> The seed places 120 delivered orders for 24 demo shoppers who follow a few buying habits (boards with sensors, motors with power), so recommendations show real &ldquo;bought together&rdquo; patterns on a fresh stack. Orders feed the recommender directly, never through Kafka, so nothing is counted twice. Before a demo, follow <code>ops/DEMO-CHECKLIST.md</code>: bring it up, run the tests, click through as shopper, seller and admin, take screenshots, tear it down.</p>
 <p>Locally, <code>npm run dev:api</code>, <code>dev:worker</code>, <code>dev:storefront</code>, <code>dev:vendor</code> and <code>dev:admin</code> start each part. CloudFront is enabled on the AWS account and is created by the next <code>up</code>; it has not run live yet.</p>

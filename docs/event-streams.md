@@ -78,9 +78,11 @@ Two ECS services run them from the same image (`CONSUMER_GROUPS` picks the group
   views of one product become one upsert; many pings of one rider become one update with the newest
   position. Rider updates are idempotent on their own (an older ping never overwrites a newer one),
   so that group skips the inbox.
-- **Poison messages.** A message that still fails after four retries with backoff goes to the
+- **Poison messages.** A message that still fails after four attempts with backoff goes to the
   dead-letter topic with the error and where it came from, and the partition moves on. A CloudWatch
   alarm fires on any dead letter.
+- **Database down.** When Postgres cannot be reached, the message is not at fault, so it is not
+  dead-lettered: the consumer stops there and reads the same message again once the database is back.
 - **Live-only groups** start at the newest offset and drop stale messages, so a restart never
   replays an hour of old alerts or a finished ride.
 

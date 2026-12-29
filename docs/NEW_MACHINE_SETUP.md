@@ -95,10 +95,10 @@ All 4 workspaces should pass with 0 errors.
 To run the entire platform locally on your computer:
 
 ```bash
-npm run dev
+npm run dev:api          # then dev:storefront, dev:vendor and dev:admin, each in its own terminal
 ```
 
-This launches all applications concurrently:
+Each command starts one part:
 | Application | Local URL | Description |
 | :--- | :--- | :--- |
 | **Customer Storefront** | `http://localhost:3000` | Browse catalog, add to cart, order, upload 3D CAD files |

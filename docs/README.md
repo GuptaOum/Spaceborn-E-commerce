@@ -25,7 +25,7 @@ Welcome to the **Spaceborn Documentation Hub**. This directory contains the comp
 
 ### 🗺️ Visual Architecture Diagram
 - [**`architecture.svg`**](./architecture.svg)  
-  High-resolution SVG diagram of the 4-tier AWS infrastructure layout.
+  One-page diagram of the AWS layout: edge, load balancers, the nine services, data stores and outside services.
 
 ---
 
@@ -34,7 +34,7 @@ Welcome to the **Spaceborn Documentation Hub**. This directory contains the comp
 | Task | Command |
 | :--- | :--- |
 | **Install Dependencies** | `npm install` |
-| **Run Locally** | `npm run dev` *(Storefront: 3000, Vendor: 3001, Admin: 3002, API: 4000)* |
+| **Run Locally** | `npm run dev:api` (4000), `dev:storefront` (3000), `dev:vendor` (3001), `dev:admin` (3002) |
 | **Verify Code** | `npm run typecheck` |
 | **Admin SSM Tunnel** | `ops/spaceborn.sh tunnel admin` |
 | **Deploy to AWS** | `ops/spaceborn.sh deploy` |
@@ -47,6 +47,6 @@ Welcome to the **Spaceborn Documentation Hub**. This directory contains the comp
 
 | Role | Production Entry Point | Login Method | Authorized Email |
 | :--- | :--- | :--- | :--- |
-| **Customer** | `https://d2w4nxdybzrkls.cloudfront.net` | Google Sign-In | Any Google account |
-| **Vendor** | Public ALB Port `8080` | Google / Email | Merchant Account |
+| **Customer** | `https://<domain>` *(`ops/spaceborn.sh status` prints it)* | Google Sign-In | Any Google account |
+| **Vendor** | `https://vendor.<domain>` | Google / Email | Merchant Account |
 | **Admin** | `http://localhost:8080` *(via SSM tunnel)* | Google Sign-In | Configured via `ADMIN_EMAILS` |
