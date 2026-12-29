@@ -97,7 +97,7 @@ def _save(conn: psycopg.Connection, file_id: str, status: str, metrics=None, est
 
 @app.task(
     name="spaceborn.analyze_cad_file",
-    autoretry_for=(psycopg.OperationalError, BotoCoreError),
+    autoretry_for=(psycopg.OperationalError, BotoCoreError, ClientError),
     retry_backoff=5,
     retry_backoff_max=300,
     retry_jitter=True,
@@ -109,6 +109,8 @@ def analyze_cad_file(file_id: str) -> str:
         return "invalid"
     with psycopg.connect(**settings.db_params()) as conn:
         row = conn.execute(JOB_QUERY, (file_id,)).fetchone()
+        # Parsing can take minutes, and Postgres ends a session left idle inside a transaction.
+        conn.commit()
         if not row:
             return "missing"
         key, name, kind, material, quantity, mx, my, mz = row

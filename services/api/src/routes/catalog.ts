@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { currentUser, optionalAuth, requireAuth } from '../auth.js';
 import { cacheGet, cacheSet, catalogGeneration } from '../cache.js';
@@ -18,7 +18,7 @@ import { etaMinutes, MAX_ITEMS_PER_LINE } from '../orders/pricing.js';
 import { latitude, longitude, pagination, uuid } from './schemas.js';
 import { productViewEvent, trendingNear } from '../catalog/trending.js';
 import { publishInBackground, TOPICS } from '../streams/kafka.js';
-import { clientKey, isInternalCall, limitRequests } from '../lib/guestLimit.js';
+import { clientKey, isInternalCall, isLoadTest, limitRequests } from '../lib/guestLimit.js';
 import { consume } from '../lib/rateLimit.js';
 import { logger } from '../logger.js';
 
@@ -26,7 +26,8 @@ export const catalogRouter = Router();
 
 // Anonymous routes that cost real work per request: a search embeds the query with Bedrock and ranks
 // all nearby inventory; browse, product and cart-preview reads each run several nearby queries.
-const isSearch = (req: { query: Record<string, unknown> }) => Boolean(req.query.q) || req.query.maxPrice !== undefined;
+// A load test may skip these limits, except on text search, which pays for an embedding each time.
+const isSearch = (req: Request) => Boolean(req.query.q) || (req.query.maxPrice !== undefined && !isLoadTest(req));
 const searchLimit = limitRequests(
   [
     { name: 'search1m', seconds: 60, max: 30 },
@@ -34,7 +35,7 @@ const searchLimit = limitRequests(
   ],
   isSearch,
 );
-const readLimit = limitRequests([{ name: 'catalog1m', seconds: 60, max: 120 }]);
+const readLimit = limitRequests([{ name: 'catalog1m', seconds: 60, max: 120 }], (req) => !isLoadTest(req));
 
 // One trending signal per viewer and product every 10 minutes, and at most 60 per viewer an hour, so
 // reloading a page (or scripting it) neither floods Kafka nor pads the trending privacy threshold.

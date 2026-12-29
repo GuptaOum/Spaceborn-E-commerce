@@ -18,7 +18,7 @@ import * as vendor from '../vendor/service.js';
 import { storeAlertChannel, type SellerAlert } from '../vendor/alerts.js';
 import { badRequest, conflict, forbidden, HttpError, notFound, parse, unprocessable } from '../errors.js';
 import { consume } from '../lib/rateLimit.js';
-import { acquireStream } from '../lib/streamSlots.js';
+import { acquireStream, releaseOnClose } from '../lib/streamSlots.js';
 import { listStoreOrders, requestHandoverOtp, transitionOrder } from '../orders/service.js';
 import { recordRiderPosition } from '../orders/tracking.js';
 import { ORDER_STATUSES } from '../orders/status.js';
@@ -225,8 +225,7 @@ function imageSlot(req: Request, res: Response, next: NextFunction) {
     res.setHeader('Retry-After', '5');
     throw new HttpError(503, 'busy', 'Photo uploads are busy right now. Please try again in a few seconds.');
   }
-  res.on('close', release);
-  next();
+  if (releaseOnClose(res, release)) next();
 }
 
 vendorRouter.post(
@@ -435,7 +434,7 @@ const ALERT_RECHECK_MS = 60_000;
 vendorRouter.get('/alerts', requireApprovedStore, async (req, res) => {
   const release = acquireStream('alerts', storeId(req), 10, 1000);
   if (!release) throw new HttpError(429, 'rate_limited', 'Too many live alert connections are open. Close a tab and try again.');
-  res.on('close', release);
+  if (!releaseOnClose(res, release)) return;
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');

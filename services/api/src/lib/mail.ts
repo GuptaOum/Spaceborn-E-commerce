@@ -11,6 +11,9 @@ export interface Mail {
   template: string;
 }
 
+/** The worker sends mail from its main loop, so a hung call must not hold up refunds. */
+const SEND_TIMEOUT_MS = 20_000;
+
 let client: SESv2Client | undefined;
 const ses = () => (client ??= new SESv2Client({ region: config.AWS_REGION }));
 
@@ -67,6 +70,7 @@ export async function sendMail(mail: Mail): Promise<void> {
         },
         },
       }),
+      { abortSignal: AbortSignal.timeout(SEND_TIMEOUT_MS) },
     );
     logger.info({ to: mail.to, template: mail.template, messageId: sent.MessageId }, 'mail sent');
   } catch (err) {

@@ -459,6 +459,16 @@ cmd_up() {
     BUILD_ID=""
   fi
 
+  # Services that are already running would otherwise start the new code on the old schema.
+  if _in_state "aws_db_instance.main" && _in_state 'aws_ecs_service.service["api"]'; then
+    if [[ -n "$BUILD_ID" ]]; then
+      info "Waiting for the image build"
+      wait_build "$BUILD_ID"
+      BUILD_ID=""
+    fi
+    migrate_first "$tag"
+  fi
+
   info "[4/5] The rest of the stack: database, Redis, load balancers, services (about 15 minutes)"
   tf apply -auto-approve -input=false
   if [[ -n "$BUILD_ID" ]]; then
@@ -533,7 +543,7 @@ cmd_start() {
   info "Scaling services up"
   scale_services up
   echo
-  ok "Storefront: http://$(tf_output public_url)"
+  ok "Storefront: $(tf_output storefront_url)"
 }
 
 cmd_test() {
@@ -569,8 +579,17 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
   ok "All tests passed"
 }
 
+# A pass that lifts the catalog's per-address limits for 30 minutes (services/api/src/lib/guestLimit.ts),
+# since every simulated shopper shares CodeBuild's address. The token itself stays on this machine.
+loadtest_pass() {
+  aws_ secretsmanager get-secret-value --secret-id "$(tf_output copilot_token_secret_arn)" --query SecretString --output text | python -c "
+import hashlib, hmac, sys, time
+expires = str(int(time.time()) + 1800)
+print(expires + '.' + hmac.new(sys.stdin.read().strip().encode(), ('loadtest:' + expires).encode(), hashlib.sha256).hexdigest())"
+}
+
 cmd_loadtest() {
-  local peak="${1:-300}" base build_bucket zip build_id status stream before after project
+  local peak="${1:-300}" base build_bucket zip build_id status stream before after project pass
   [[ "$peak" =~ ^[0-9]+$ ]] || die "Usage: ops/spaceborn.sh loadtest [peak-shoppers]"
   base="$(tf_output storefront_url)"
   [[ -n "$base" ]] || die "No storefront_url output: is the stack up?"
@@ -587,10 +606,12 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
   rm -f "$zip"
 
   project="$(check_project)"
+  pass="$(loadtest_pass)" || die "Could not read the copilot token to make a load-test pass."
   info "Load testing $base with up to $peak shoppers (about 11 minutes). Dashboard: $(tf_output dashboard_url)"
   build_id="$(aws_ codebuild start-build --project-name "$project" \
     --source-location-override "$build_bucket/src-loadtest.zip" --buildspec-override ops/buildspec-loadtest.yml \
     --environment-variables-override "name=BASE_URL,value=$base,type=PLAINTEXT" "name=PEAK_VUS,value=$peak,type=PLAINTEXT" \
+    "name=LOADTEST_PASS,value=$pass,type=PLAINTEXT" \
     --query 'build.id' --output text)"
   while :; do
     sleep 30
@@ -608,6 +629,17 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
   ok "Thresholds held: under 1% errors, p95 under 800 ms, p99 under 2 s."
 }
 
+# New code may need new columns and the services' database logins must exist before a service uses
+# them, so the migrate task (and the secrets and proxy logins it needs) goes before the services move.
+migrate_first() {
+  info "Migrating with $1 before the services move to it"
+  tf apply -auto-approve -input=false \
+    -target=aws_ecs_task_definition.migrate -target=aws_iam_role_policy.execution_secrets \
+    -target=aws_secretsmanager_secret_version.db_login -target=aws_secretsmanager_secret_version.redis \
+    -target=aws_db_proxy.main -target=aws_iam_role_policy.db_proxy
+  cmd_migrate
+}
+
 cmd_deploy() {
   local tag="${1:-}"
   [[ -n "$tag" ]] || tag="$(head_tag)"
@@ -618,14 +650,7 @@ cmd_deploy() {
   tf_init
   adopt_kept
   set_tfvar image_tag "\"$tag\""
-  # New code may need new columns and the services' database logins must exist before a service
-  # uses them, so the migrate task (and the secrets and proxy logins it needs) goes first.
-  info "Migrating with $tag before the services move to it"
-  tf apply -auto-approve -input=false \
-    -target=aws_ecs_task_definition.migrate -target=aws_iam_role_policy.execution_secrets \
-    -target=aws_secretsmanager_secret_version.db_login -target=aws_secretsmanager_secret_version.redis \
-    -target=aws_db_proxy.main -target=aws_iam_role_policy.db_proxy
-  one_off_task "Running migrations" "" node dist/db/migrate.js
+  migrate_first "$tag"
 
   info "Pointing the task definitions at $tag"
   tf apply -auto-approve -input=false
@@ -689,7 +714,7 @@ cmd_status() {
     --query 'services[].{name:serviceName,desired:desiredCount,running:runningCount}' --output table
   echo "kafka     : $(aws_ kafka list-clusters-v2 --cluster-name-filter "$CLUSTER-kafka" --query 'ClusterInfoList[0].State' --output text 2>/dev/null || echo none)"
   echo "database  : $(aws_ rds describe-db-instances --db-instance-identifier "$DB_INSTANCE" --query 'DBInstances[0].DBInstanceStatus' --output text)"
-  echo "storefront: http://$(tf_output public_url)"
+  echo "storefront: $(tf_output storefront_url)"
   echo "vendor    : $(tf_output vendor_url)"
   echo "admin     : $(tf_output admin_internal_url) (SSM tunnel only)"
 }

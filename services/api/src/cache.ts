@@ -7,37 +7,51 @@ import { logger } from './logger.js';
 let client: RedisClientType | null = null;
 let connecting: Promise<void> | null = null;
 
+/** How long start-up, or a new stream, waits for Redis before carrying on without it. */
+const FIRST_CONNECT_MS = 5_000;
+
+/** Connects, but stops waiting after a while. The client keeps trying on its own either way. */
+async function connectWithin(next: RedisClientType, ms: number) {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('redis did not connect in time')), ms);
+  });
+  try {
+    await Promise.race([next.connect(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The client when it can take a command now. While it reconnects, callers go without instead of queueing. */
+const readyClient = () => (client?.isReady ? client : null);
+
 export async function connectCache() {
   const url = config.REDIS_URL;
-  if (!url || client?.isOpen) return;
-  if (connecting) return connecting;
-  connecting = (async () => {
-    if (client) {
-      const stale = client;
-      client = null;
-      await stale.disconnect().catch(() => undefined);
-    }
-    const next = createClient({
-      url,
-      socket: {
-        connectTimeout: 2000,
-        // A few tries, then give up so a later call can start a fresh client. Returning an Error stops the loop.
-        reconnectStrategy: (retries) => (retries > 3 ? new Error('redis unavailable') : retries * 200),
-      },
-    });
-    next.on('error', (err) => logger.warn({ err }, 'redis error'));
-    try {
-      await next.connect();
-      client = next as RedisClientType;
-      logger.info('redis connected');
-    } catch (err) {
-      logger.warn({ err }, 'redis unavailable, catalog is served from postgres');
-      await next.disconnect().catch(() => undefined);
-    } finally {
+  if (!url || client) return connecting ?? undefined;
+  const next = createClient({
+    url,
+    socket: {
+      connectTimeout: 2000,
+      // Never gives up: a consumer connects once at start-up and must come back after any outage.
+      reconnectStrategy: (retries) => Math.min((retries + 1) * 200, 5_000),
+    },
+  }) as RedisClientType;
+  next.on('error', (err) => logger.warn({ err }, 'redis error'));
+  next.on('ready', () => logger.info('redis connected'));
+  client = next;
+  connecting = connectWithin(next, FIRST_CONNECT_MS)
+    .catch((err) => logger.warn({ err }, 'redis unavailable, catalog is served from postgres'))
+    .finally(() => {
       connecting = null;
-    }
-  })();
+    });
   return connecting;
+}
+
+async function closeClient(current: RedisClientType | null) {
+  if (!current?.isOpen) return;
+  if (current.isReady) await current.quit().catch(() => undefined);
+  else current.destroy();
 }
 
 export async function closeCache() {
@@ -45,14 +59,15 @@ export async function closeCache() {
   const sub = subscriber;
   client = null;
   subscriber = null;
-  await sub?.quit().catch(() => undefined);
-  await current?.quit().catch(() => undefined);
+  await closeClient(sub);
+  await closeClient(current);
 }
 
 export async function cacheGet<T>(key: string): Promise<T | undefined> {
-  if (!client) return undefined;
+  const redis = readyClient();
+  if (!redis) return undefined;
   try {
-    const raw = await client.get(key);
+    const raw = await redis.get(key);
     return raw ? (JSON.parse(raw) as T) : undefined;
   } catch (err) {
     logger.warn({ err, key }, 'redis get failed');
@@ -61,9 +76,10 @@ export async function cacheGet<T>(key: string): Promise<T | undefined> {
 }
 
 export async function cacheSet(key: string, value: unknown, ttlSeconds: number) {
-  if (!client) return;
+  const redis = readyClient();
+  if (!redis) return;
   try {
-    await client.set(key, JSON.stringify(value), { EX: ttlSeconds });
+    await redis.set(key, JSON.stringify(value), { EX: ttlSeconds });
   } catch (err) {
     logger.warn({ err, key }, 'redis set failed');
   }
@@ -71,9 +87,10 @@ export async function cacheSet(key: string, value: unknown, ttlSeconds: number) 
 
 /** Increments a counter that expires `ttlSeconds` after its first hit. Undefined when Redis is unavailable. */
 export async function cacheIncr(key: string, ttlSeconds: number): Promise<number | undefined> {
-  if (!client) return undefined;
+  const redis = readyClient();
+  if (!redis) return undefined;
   try {
-    const [count] = await client.multi().incr(key).expire(key, ttlSeconds, 'NX').exec();
+    const [count] = await redis.multi().incr(key).expire(key, ttlSeconds, 'NX').exec();
     return Number(count);
   } catch (err) {
     logger.warn({ err, key }, 'redis incr failed');
@@ -83,49 +100,42 @@ export async function cacheIncr(key: string, ttlSeconds: number): Promise<number
 
 /** Pushes a raw message onto a list. Throws when Redis is unavailable so the caller can retry. */
 export async function listPush(key: string, value: string) {
-  if (!client?.isOpen) await connectCache();
-  const current = client;
-  if (!current?.isOpen) throw new Error('redis is not connected');
-  await current.lPush(key, value);
+  const redis = readyClient();
+  if (!redis) throw new Error('redis is not connected');
+  await redis.lPush(key, value);
 }
 
-export const cacheConnected = () => client !== null;
+export const cacheConnected = () => readyClient() !== null;
 
 // Pub/sub for live delivery tracking. A subscriber connection cannot run commands, so it is a
 // separate client, opened the first time a stream asks for one. Without Redis, publishers return
 // false and callers fall back to delivering the event inside their own process.
 let subscriber: RedisClientType | null = null;
-let subscriberConnecting: Promise<RedisClientType | null> | null = null;
+let subscriberConnecting: Promise<void> | null = null;
 
 async function getSubscriber(): Promise<RedisClientType | null> {
-  if (subscriber?.isOpen) return subscriber;
-  // The client stops retrying after a few tries; a new stream is the moment to try a fresh one.
-  if (!client?.isOpen) await connectCache();
-  if (!client?.isOpen) return null;
-  if (subscriberConnecting) return subscriberConnecting;
-  subscriberConnecting = (async () => {
-    const next = client!.duplicate();
-    next.on('error', (err) => logger.warn({ err }, 'redis subscriber error'));
-    try {
-      await next.connect();
-      subscriber = next as RedisClientType;
-      return subscriber;
-    } catch (err) {
-      logger.warn({ err }, 'redis subscriber unavailable');
-      await next.disconnect().catch(() => undefined);
-      return null;
-    } finally {
+  if (subscriberConnecting) await subscriberConnecting;
+  if (subscriber) return subscriber.isReady ? subscriber : null;
+  const main = readyClient();
+  if (!main) return null;
+  const next = main.duplicate() as RedisClientType;
+  next.on('error', (err) => logger.warn({ err }, 'redis subscriber error'));
+  subscriber = next;
+  subscriberConnecting = connectWithin(next, FIRST_CONNECT_MS)
+    .catch((err) => logger.warn({ err }, 'redis subscriber unavailable'))
+    .finally(() => {
       subscriberConnecting = null;
-    }
-  })();
-  return subscriberConnecting;
+    });
+  await subscriberConnecting;
+  return next.isReady ? next : null;
 }
 
 /** True when the message reached Redis, so every API task's subscribers will see it. */
 export async function cachePublish(channel: string, message: string): Promise<boolean> {
-  if (!client?.isOpen) return false;
+  const redis = readyClient();
+  if (!redis) return false;
   try {
-    await client.publish(channel, message);
+    await redis.publish(channel, message);
     return true;
   } catch (err) {
     logger.warn({ err, channel }, 'redis publish failed');
@@ -151,18 +161,20 @@ export async function cacheSubscribe(channel: string, handler: (message: string)
 // One counter for the whole catalog. Writers increment it; readers put it in the key, so a
 // stock or product edit drops every cached page without scanning keys.
 export async function catalogGeneration(): Promise<string> {
-  if (!client) return '0';
+  const redis = readyClient();
+  if (!redis) return '0';
   try {
-    return (await client.get('catalog:gen')) ?? '0';
+    return (await redis.get('catalog:gen')) ?? '0';
   } catch {
     return '0';
   }
 }
 
 export async function bumpCatalog() {
-  if (!client) return;
+  const redis = readyClient();
+  if (!redis) return;
   try {
-    await client.incr('catalog:gen');
+    await redis.incr('catalog:gen');
   } catch (err) {
     logger.warn({ err }, 'redis catalog bump failed');
   }

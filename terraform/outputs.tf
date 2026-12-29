@@ -8,6 +8,11 @@ output "storefront_url" {
   value       = local.public_origin
 }
 
+output "copilot_token_secret_arn" {
+  description = "Secret ops/spaceborn.sh loadtest signs its short-lived pass with."
+  value       = aws_secretsmanager_secret.copilot_token.arn
+}
+
 output "razorpay_webhook_url" {
   value = "${local.public_origin}/v1/webhooks/razorpay"
 }

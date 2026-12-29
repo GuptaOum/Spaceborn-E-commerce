@@ -51,6 +51,15 @@ function Row({ item, onSaved, onDeleted }: { item: InventoryItem; onSaved: (save
     { success: (msg) => msg as string },
   );
 
+  const [remove, removing] = useAction(
+    async () => {
+      await api(`/vendor/inventory/${item.productId}`, { method: 'DELETE' });
+      onDeleted?.(item.productId);
+      return `${item.name} removed from your inventory`;
+    },
+    { success: (msg) => msg as string },
+  );
+
   const priceNumber = Number(price);
   const priceChanged = priceNumber !== item.price;
   const priceValid = priceNumber > 0 && priceNumber <= item.mrp;
@@ -159,11 +168,10 @@ function Row({ item, onSaved, onDeleted }: { item: InventoryItem; onSaved: (save
         </button>
         <button
           type="button"
-          disabled={busy || adminHold}
-          onClick={async () => {
+          disabled={busy || removing || adminHold}
+          onClick={() => {
             if (!window.confirm(`Permanently remove ${item.name} from your inventory?`)) return;
-            await api(`/vendor/inventory/${item.productId}`, { method: 'DELETE' });
-            onDeleted?.(item.productId);
+            void remove();
           }}
           className="rounded border border-red-200 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40"
           title="Remove from inventory"

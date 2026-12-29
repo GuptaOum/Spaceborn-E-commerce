@@ -23,6 +23,8 @@ yarn-error.log*
 .env.test.local
 .env.production.local
 *.pem
+# MCP client config and its backups can hold API keys
+.mcp.json*
 
 # OS metadata
 .DS_Store

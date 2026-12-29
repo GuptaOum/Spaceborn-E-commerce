@@ -12,8 +12,8 @@ import { expireQuotes, removeOrphanFiles } from './fabrication/service.js';
 import { notifyHandoverOtp, notifyJobStatus, notifyJobSubmitted, notifyOrderPlaced, notifyOrderStatus } from './notifications.js';
 import { cancelUnaccepted, expireReservations } from './orders/service.js';
 import type { OrderStatus } from './orders/status.js';
-import { refundPayment } from './payments/razorpay.js';
-import { recordRefund, refundOwed, settleRefundStatus, type RefundRequest } from './payments/refunds.js';
+import { issueRefund } from './payments/issue.js';
+import type { RefundRequest } from './payments/refunds.js';
 
 const POLL_MS = 3_000;
 const CAD_TASK = 'spaceborn.analyze_cad_file';
@@ -22,21 +22,8 @@ async function handle(row: OutboxRow) {
   switch (row.topic) {
     case 'refund.requested': {
       const request = row.payload as unknown as RefundRequest;
-      const { reference, provider, amount } = await refundOwed(pool, request);
-      if (amount <= 0) {
-        await settleRefundStatus(pool, request.paymentId);
-        return;
-      }
-      let providerRefundId: string | null = null;
-      if (provider === 'razorpay') {
-        // A real payment is never marked refunded without Razorpay's refund; the job retries until
-        // the keys are back.
-        if (config.paymentsMode !== 'razorpay') throw new Error(`payment ${request.paymentId} needs a Razorpay refund but Razorpay is not configured`);
-        if (!request.providerPaymentId) throw new Error(`payment ${request.paymentId} has no provider payment id to refund`);
-        providerRefundId = (await refundPayment(request.providerPaymentId, amount, reference)).id ?? null;
-      }
-      await recordRefund(pool, request.paymentId, reference, amount, providerRefundId);
-      logger.info({ orderId: request.orderId, jobId: request.jobId, amountPaise: amount }, 'refund issued');
+      const amountPaise = await issueRefund(request);
+      if (amountPaise > 0) logger.info({ orderId: request.orderId, jobId: request.jobId, amountPaise }, 'refund issued');
       return;
     }
     case 'fab_job.submitted':

@@ -1,3 +1,5 @@
+import type { Response } from 'express';
+
 // Concurrent long-lived requests held by this API process: server-sent event streams (a socket,
 // timers, a pub/sub listener, and for tracking a Postgres poll) and uploads being buffered. Both one
 // caller and the whole process get a ceiling. Per process on purpose: a request lives on one task.
@@ -20,6 +22,20 @@ export function acquireStream(kind: string, owner: string, perOwner: number, per
     if (left > 0) counts.set(ownerKey, left);
     else counts.delete(ownerKey);
   };
+}
+
+/**
+ * Gives a slot back when the response ends. False when the caller had already hung up (during an
+ * auth or database wait, say): "close" has fired by then and never will again, so the slot is given
+ * back at once and the handler should stop.
+ */
+export function releaseOnClose(res: Response, release: () => void): boolean {
+  if (res.closed || res.destroyed) {
+    release();
+    return false;
+  }
+  res.on('close', release);
+  return true;
 }
 
 export function openStreams(kind: string): number {

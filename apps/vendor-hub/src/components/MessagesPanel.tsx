@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useDraft } from '@spaceborn/web-core/use-draft';
 import { api } from '@spaceborn/web-core/api';
 import { formatDateTime } from '@spaceborn/web-core/format';
+import { addNotes } from '@spaceborn/web-core/notes';
 
 interface Note {
   id: number;
@@ -25,7 +26,7 @@ export function MessagesPanel() {
       api<{ messages: Note[] }>(`/vendor/messages?after=${after}`)
         .then((res) => {
           if (stop || res.messages.length === 0) return;
-          setNotes((prev) => [...prev, ...res.messages]);
+          setNotes((prev) => addNotes(prev, res.messages));
           setAfter(res.messages[res.messages.length - 1]!.id);
         })
         .catch((err: Error) => {
@@ -47,8 +48,8 @@ export function MessagesPanel() {
     setError(null);
     try {
       const res = await api<{ message: Note }>('/vendor/messages', { method: 'POST', body: { body } });
-      setNotes((prev) => (prev.some((n) => n.id === res.message.id) ? prev : [...prev, res.message]));
-      setAfter(res.message.id);
+      // The poll position stays put: the other side may have written just before this one.
+      setNotes((prev) => addNotes(prev, [res.message]));
       setText('');
     } catch (err) {
       setError((err as Error).message);

@@ -13,6 +13,7 @@ const API = { role: 'spaceborn_api', password: 'api-password-0123456789abcdef' }
 let testDb: Awaited<ReturnType<typeof startTestDb>>;
 let owner: pg.Client;
 let ensureServiceLogins: typeof import('../src/db/logins.js').ensureServiceLogins;
+let upsertRole: typeof import('../src/db/logins.js').upsertRole;
 
 const connectAs = async (login: { role: string; password: string }) => {
   const c = new pg.Client({
@@ -47,7 +48,7 @@ beforeAll(async () => {
     DB_API_USER: API.role,
     DB_API_PASSWORD: API.password,
   });
-  ({ ensureServiceLogins } = await import('../src/db/logins.js'));
+  ({ ensureServiceLogins, upsertRole } = await import('../src/db/logins.js'));
   owner = new pg.Client({
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT),
@@ -183,6 +184,22 @@ describe('refreshing the logins', () => {
     });
     const policies = await owner.query(`select policyname from pg_policies where tablename = 'users' order by 1`);
     expect(policies.rows).toEqual([{ policyname: 'users_self' }]);
+  });
+
+  it('works for a master login that is not a superuser, as on RDS', async () => {
+    const master = { role: 'rds_like_master', password: 'master-password-0123456789' };
+    const service = { role: 'rds_like_service', password: API.password };
+    const database = owner.escapeIdentifier(process.env.DB_NAME!);
+    await owner.query(`create role ${master.role} with login createdb createrole password '${master.password}'`);
+    await owner.query(`alter database ${database} owner to ${master.role}`);
+    // The first migrate run creates the login; every later one alters it.
+    await asLogin(master, async (c) => {
+      await upsertRole(c as unknown as pg.PoolClient, service);
+      await upsertRole(c as unknown as pg.PoolClient, service);
+    });
+    await asLogin(service, async (c) => {
+      expect((await c.query('select current_user as me')).rows).toEqual([{ me: service.role }]);
+    });
   });
 
   it('stores only a SCRAM verifier', async () => {

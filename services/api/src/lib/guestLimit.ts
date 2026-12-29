@@ -14,6 +14,26 @@ export function isInternalCall(req: Request): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/** Signature of a load-test pass: made from the copilot token, which never leaves the stack. */
+export const loadTestSignature = (token: string, expires: string) =>
+  crypto.createHmac('sha256', token).update(`loadtest:${expires}`).digest('hex');
+
+const LOAD_TEST_MAX_SECONDS = 3600;
+
+/**
+ * `ops/spaceborn.sh loadtest` sends every shopper from one address, so its requests carry a pass,
+ * "<expiry>.<signature>", that lifts the catalog's per-address limits until it expires.
+ */
+export function isLoadTest(req: Request, nowSeconds = Date.now() / 1000): boolean {
+  const [expires, signature] = (req.get('x-load-test') ?? '').split('.');
+  if (!expires || !signature || !config.COPILOT_TOKEN || !/^\d{10}$/.test(expires)) return false;
+  const left = Number(expires) - nowSeconds;
+  if (left <= 0 || left > LOAD_TEST_MAX_SECONDS) return false;
+  const a = Buffer.from(signature);
+  const b = Buffer.from(loadTestSignature(config.COPILOT_TOKEN, expires));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function clientKey(req: Request): string {
   return req.user ? `u:${req.user.uid}` : `ip:${req.ip ?? 'unknown'}`;
 }

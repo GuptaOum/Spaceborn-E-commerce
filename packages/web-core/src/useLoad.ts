@@ -106,10 +106,14 @@ export function usePagedLoad<T>(
   shown.current = data;
   const [moreError, setMoreError] = useState<string | null>(null);
 
+  const latestKey = useRef(depsKey);
+  latestKey.current = depsKey;
+
   const loadMore = useCallback(async () => {
     setLoadingMore(true);
     try {
       const rows = await fetchPage(data?.length ?? 0, pageSize);
+      if (latestKey.current !== depsKey) return; // the filter changed while this page was loading
       setHasMore(rows.length >= pageSize);
       setMoreError(null);
       mutate((current) => {
@@ -117,7 +121,7 @@ export function usePagedLoad<T>(
         return [...(current ?? []), ...rows.filter((r) => !seen.has(key(r)))];
       });
     } catch (err) {
-      setMoreError((err as Error).message);
+      if (latestKey.current === depsKey) setMoreError((err as Error).message);
     } finally {
       setLoadingMore(false);
     }

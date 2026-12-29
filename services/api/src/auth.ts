@@ -124,38 +124,37 @@ async function resolveUser(header: string | undefined): Promise<AuthUser | null>
   }
   if (scheme !== 'Bearer') return null;
 
-  try {
-    // checkRevoked: a signed-out or disabled account stops working now, not when its token expires.
-    const token = await firebaseAuth.verifyIdToken(value, true);
-    const emailLower = normalizeEmail(token.email);
-    const emailVerified = token.email_verified === true;
-
-    let role = toRole(token.role);
-    if (emailVerified && (await loadAdminScope(emailLower))) {
-      role = 'admin';
-    } else {
-      const [dbUser] = await ormFor(pool).select({ role: users.role }).from(users).where(eq(users.id, token.uid)).limit(1);
-      const dbRole = dbUser?.role ? toRole(dbUser.role) : null;
-      // A stale users.role = 'admin' (member removed) never grants access.
-      if (dbRole && dbRole !== 'admin') role = dbRole;
-      else if (role === 'admin') role = 'customer';
-    }
-
-    const [store] = await ormFor(pool).select({ id: stores.id }).from(stores).where(eq(stores.ownerId, token.uid)).limit(1);
-    // Store authority comes from the database only; a storeId claim in the token is never trusted.
-    const storeId = store?.id ?? null;
-
-    return {
-      uid: token.uid,
-      email: token.email ?? null,
-      name: (token.name as string | undefined) ?? null,
-      role,
-      storeId,
-      emailVerified,
-    };
-  } catch {
+  // checkRevoked: a signed-out or disabled account stops working now, not when its token expires.
+  // Only this call means a bad sign-in; a failed database lookup below is a server error.
+  const token = await firebaseAuth.verifyIdToken(value, true).catch(() => {
     throw new HttpError(401, 'invalid_token', 'Your session has expired. Please sign in again.');
+  });
+  const emailLower = normalizeEmail(token.email);
+  const emailVerified = token.email_verified === true;
+
+  let role = toRole(token.role);
+  if (emailVerified && (await loadAdminScope(emailLower))) {
+    role = 'admin';
+  } else {
+    const [dbUser] = await ormFor(pool).select({ role: users.role }).from(users).where(eq(users.id, token.uid)).limit(1);
+    const dbRole = dbUser?.role ? toRole(dbUser.role) : null;
+    // A stale users.role = 'admin' (member removed) never grants access.
+    if (dbRole && dbRole !== 'admin') role = dbRole;
+    else if (role === 'admin') role = 'customer';
   }
+
+  const [store] = await ormFor(pool).select({ id: stores.id }).from(stores).where(eq(stores.ownerId, token.uid)).limit(1);
+  // Store authority comes from the database only; a storeId claim in the token is never trusted.
+  const storeId = store?.id ?? null;
+
+  return {
+    uid: token.uid,
+    email: token.email ?? null,
+    name: (token.name as string | undefined) ?? null,
+    role,
+    storeId,
+    emailVerified,
+  };
 }
 
 export async function requireAuth(req: Request, _res: Response, next: NextFunction) {
@@ -175,8 +174,9 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
         req.user = user;
       }
     }
-  } catch {
-    // If token is invalid or expired, continue as unauthenticated guest
+  } catch (err) {
+    // An invalid or expired token continues as a guest; a database failure must not turn a customer into one.
+    if (!(err instanceof HttpError && err.status === 401)) throw err;
   }
   next();
 }

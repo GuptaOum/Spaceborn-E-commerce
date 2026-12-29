@@ -13,6 +13,7 @@ import * as adminStores from '../admin/stores.js';
 import { withActor } from '../db/actor.js';
 import { db, ormFor } from '../db/orm.js';
 import { pool, withTransaction, type Db } from '../db/pool.js';
+import { refundLock } from '../lib/exclusive.js';
 import { recordRefund, refundOwed, settleRefundStatus, type RefundRequest } from '../payments/refunds.js';
 import { conflict, forbidden, notFound, parse } from '../errors.js';
 import { listAllOrders, orderCity, transitionOrder } from '../orders/service.js';
@@ -633,6 +634,11 @@ adminRouter.post('/refunds/:id/settle', requireGlobalAdmin, async (req, res) => 
   const settled = await asAdmin(async (c) => {
     const event = (await refundEvent(c, id, null, true)).rows[0];
     if (!event || event.processed) throw notFound('Refund not found');
+    // Held until this commits. While the worker is paying the same refund out, settling waits its turn.
+    const lock = await c.query<{ ok: boolean }>('select pg_try_advisory_xact_lock(hashtextextended($1, 0)) as ok', [
+      refundLock(event.payload.paymentId),
+    ]);
+    if (!lock.rows[0]?.ok) throw conflict('This refund is being sent right now. Check it again in a minute.');
     const { reference, amount } = await refundOwed(c, event.payload);
     if (amount > 0) await recordRefund(c, event.payload.paymentId, reference, amount, `manual:${body.reference}`);
     else await settleRefundStatus(c, event.payload.paymentId);

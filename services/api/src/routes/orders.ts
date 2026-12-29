@@ -5,7 +5,7 @@ import { currentUser, requireAuth } from '../auth.js';
 import { pool } from '../db/pool.js';
 import { badRequest, conflict, HttpError, parse } from '../errors.js';
 import { consume } from '../lib/rateLimit.js';
-import { acquireStream } from '../lib/streamSlots.js';
+import { acquireStream, releaseOnClose } from '../lib/streamSlots.js';
 import { MAX_ITEMS_PER_LINE } from '../orders/pricing.js';
 import {
   cancelForCustomer,
@@ -87,7 +87,7 @@ ordersRouter.get('/:id/track', async (req, res) => {
   // Each stream polls Postgres every few seconds, so the pool needs a ceiling on how many are open.
   const release = acquireStream('track', user.uid, 5, 400);
   if (!release) throw new HttpError(429, 'rate_limited', 'Too many tracking pages are open. Close one and try again.');
-  res.on('close', release);
+  if (!releaseOnClose(res, release)) return;
 
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');

@@ -6,7 +6,7 @@ import { CircuitBreaker } from '../lib/breaker.js';
 import { logger } from '../logger.js';
 import { normaliseQuery } from '../streams/analytics.js';
 import { publishInBackground, TOPICS } from '../streams/kafka.js';
-import { CopilotUnavailable, streamCopilot, type CopilotCartLine } from './copilot.js';
+import { CopilotRejected, CopilotUnavailable, streamCopilot, type CopilotCartLine } from './copilot.js';
 import { MAX_PRODUCTS, type Conversation, type ShownProduct } from './memory.js';
 import { acceptNote, type CustomerProfile } from './profile.js';
 
@@ -14,6 +14,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Mirrors the pages the copilot's navigate_to tool can open; anything else is dropped here as well.
 const NAVIGABLE = /^\/(cart|checkout|orders|fabrication|catalog|compare|wishlist|datasheets|contact|warranty|profile|product\/[0-9a-f-]{36})$/;
 const MAX_ANSWER_CHARS = 8000;
+/** The copilot refuses a longer one (services/copilot/app/schemas.py). */
+const MAX_USER_NAME = 80;
 const MAX_CARDS = 8;
 const FALLBACK_RESULTS = 6;
 
@@ -87,11 +89,10 @@ function remember(shown: ShownProduct[], products: Record<string, unknown>[]) {
   }
 }
 
-async function runCopilot(input: ChatTurnInput, shown: ShownProduct[]): Promise<ChatTurnResult | null> {
+async function runCopilot(input: ChatTurnInput, shown: ShownProduct[], memory: MemoryChange): Promise<ChatTurnResult | null> {
   let answer = '';
   let meta: Record<string, unknown> = {};
   let finished = false;
-  const memory: MemoryChange = { add: [], forget: false };
   try {
     const events = streamCopilot(
       {
@@ -102,7 +103,7 @@ async function runCopilot(input: ChatTurnInput, shown: ShownProduct[]): Promise<
           lng: input.lng,
           areaLabel: input.areaLabel,
           signedIn: Boolean(input.user),
-          userName: input.user?.name ?? null,
+          userName: input.user?.name ? [...input.user.name].slice(0, MAX_USER_NAME).join('') : null,
           cart: input.cart,
           recentProducts: input.conversation.products,
           profile: input.user ? input.profile : null,
@@ -163,7 +164,8 @@ async function runCopilot(input: ChatTurnInput, shown: ShownProduct[]): Promise<
       copilotBreaker.release();
       return { mode: 'copilot', outcome: 'aborted', answer, shown, meta, memory };
     }
-    copilotBreaker.failure();
+    if (err instanceof CopilotRejected) copilotBreaker.release();
+    else copilotBreaker.failure();
     logger.warn({ err, breaker: copilotBreaker.state }, 'copilot failed');
     if (!answer) return null;
     // Part of an answer already reached the customer; a search dump appended to it would be confusing.
@@ -221,12 +223,14 @@ function requesterHash(requester: string): string {
 export async function runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult> {
   const started = Date.now();
   const shown: ShownProduct[] = [];
+  // Filled by the copilot; "forget me" is still honoured when it fails right afterwards.
+  const memory: MemoryChange = { add: [], forget: false };
   const useCopilot = config.copilotEnabled && copilotBreaker.tryAcquire();
   const result =
-    (useCopilot ? await runCopilot(input, shown) : null) ??
+    (useCopilot ? await runCopilot(input, shown, memory) : null) ??
     (input.signal.aborted
       ? { mode: 'copilot' as const, outcome: 'aborted' as const, answer: '', shown, meta: {} }
-      : await runFallback(input, shown));
+      : { ...(await runFallback(input, shown)), memory: { add: [], forget: memory.forget } });
 
   publishInBackground(TOPICS.ai, {
     key: `${input.lat.toFixed(2)}:${input.lng.toFixed(2)}`,

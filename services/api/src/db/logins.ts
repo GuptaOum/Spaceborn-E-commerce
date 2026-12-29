@@ -38,11 +38,13 @@ function fromEnv(userVar: string, passwordVar: string): Login | null {
   return { role, password };
 }
 
-async function upsertRole(c: pg.PoolClient, { role, password }: Login) {
+export async function upsertRole(c: pg.PoolClient, { role, password }: Login) {
   const exists = await c.query('select 1 from pg_roles where rolname = $1', [role]);
   const verb = exists.rowCount ? 'alter' : 'create';
+  // NOSUPERUSER and NOREPLICATION are the defaults on create. They are left out because Postgres 16+
+  // lets only a true superuser name them in ALTER ROLE, which the RDS master login is not.
   await c.query(
-    `${verb} role ${c.escapeIdentifier(role)} with login nosuperuser nocreatedb nocreaterole noinherit noreplication ` +
+    `${verb} role ${c.escapeIdentifier(role)} with login nocreatedb nocreaterole noinherit ` +
       `connection limit -1 password ${c.escapeLiteral(scramVerifier(password))}`,
   );
   const db = await c.query<{ name: string }>('select current_database() as name');

@@ -57,6 +57,17 @@ resource "aws_cloudfront_distribution" "main" {
   is_ipv6_enabled = true
   aliases         = local.cloudfront_custom_cert ? [var.domain_name] : []
 
+  lifecycle {
+    precondition {
+      condition     = (var.acm_certificate_arn == "") == (var.cloudfront_certificate_arn == "")
+      error_message = "Set acm_certificate_arn and cloudfront_certificate_arn together: the site's names point at CloudFront, which needs its own certificate."
+    }
+    precondition {
+      condition     = var.cloudfront_certificate_arn == "" || can(regex("^arn:aws:acm:us-east-1:", var.cloudfront_certificate_arn))
+      error_message = "cloudfront_certificate_arn must be a certificate in us-east-1."
+    }
+  }
+
   origin {
     origin_id   = local.alb_origin_id
     domain_name = local.storefront_origin_host

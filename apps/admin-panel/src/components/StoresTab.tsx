@@ -5,6 +5,7 @@ import { useDraft } from '@spaceborn/web-core/use-draft';
 import { api } from '@spaceborn/web-core/api';
 import { useAction, useFeedback } from '@spaceborn/web-core/feedback';
 import { formatDateTime, formatInr } from '@spaceborn/web-core/format';
+import { addNotes } from '@spaceborn/web-core/notes';
 import { PRODUCT_BADGES, type ProductBadge, type Store, type StoreStatus } from '@spaceborn/web-core/types';
 import { useLoad } from '@spaceborn/web-core/use-load';
 import { FilterChips, ListState, StatusBadge } from './ui';
@@ -215,7 +216,7 @@ function StoreThread({ storeId }: { storeId: string }) {
       api<{ messages: typeof notes }>(`${path}?after=${after}`)
         .then((res) => {
           if (stop || res.messages.length === 0) return;
-          setNotes((prev) => [...prev, ...res.messages]);
+          setNotes((prev) => addNotes(prev, res.messages));
           setAfter(res.messages[res.messages.length - 1]!.id);
         })
         .catch((err: Error) => {
@@ -236,8 +237,8 @@ function StoreThread({ storeId }: { storeId: string }) {
     if (!body) return;
     try {
       const res = await api<{ message: (typeof notes)[number] }>(path, { method: 'POST', body: { body } });
-      setNotes((prev) => (prev.some((n) => n.id === res.message.id) ? prev : [...prev, res.message]));
-      setAfter(res.message.id);
+      // The poll position stays put: the other side may have written just before this one.
+      setNotes((prev) => addNotes(prev, [res.message]));
       setText('');
       setError(null);
     } catch (err) {

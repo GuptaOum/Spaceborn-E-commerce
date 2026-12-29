@@ -45,7 +45,7 @@ export default function () {
   const [lat, lng] = SPOTS[Math.floor(Math.random() * SPOTS.length)];
   const jitter = () => (Math.random() - 0.5) * 0.02;
   const at = `lat=${(lat + jitter()).toFixed(4)}&lng=${(lng + jitter()).toFixed(4)}`;
-  const tags = (name) => ({ tags: { name } });
+  const tags = (name) => ({ tags: { name }, headers: { 'X-Load-Test': __ENV.LOADTEST_PASS || '' } });
 
   let products = [];
   group('browse', () => {

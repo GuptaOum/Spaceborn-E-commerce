@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coarsenLocation, deadLetterMessage, parseStreamValue, withRetry } from '../src/streams/resilience.js';
+import { coarsenLocation, deadLetterMessage, isDatabaseUnavailable, parseStreamValue, withRetry } from '../src/streams/resilience.js';
 
 describe('withRetry', () => {
   it('retries with exponential backoff and returns the first success', async () => {
@@ -23,6 +23,22 @@ describe('withRetry', () => {
       withRetry(async (n) => Promise.reject(new Error(`fail ${n}`)), { attempts: 3, baseMs: 600, maxMs: 1000, sleep: async (ms) => void delays.push(ms) }),
     ).rejects.toThrow('fail 3');
     expect(delays).toEqual([600, 1000]);
+  });
+});
+
+describe('isDatabaseUnavailable', () => {
+  const coded = (code: string) => Object.assign(new Error('x'), { code });
+
+  it('recognises an unreachable database, also when the error is wrapped', () => {
+    for (const code of ['ECONNREFUSED', 'ETIMEDOUT', '08006', '53300', '57P01', '25006']) expect(isDatabaseUnavailable(coded(code)), code).toBe(true);
+    expect(isDatabaseUnavailable(new Error('timeout exceeded when trying to connect'))).toBe(true);
+    expect(isDatabaseUnavailable(new Error('Failed query', { cause: coded('ECONNRESET') }))).toBe(true);
+  });
+
+  it('leaves errors caused by the message itself to the dead-letter topic', () => {
+    for (const code of ['23503', '22P02', '42703']) expect(isDatabaseUnavailable(coded(code)), code).toBe(false);
+    expect(isDatabaseUnavailable(new Error('not an object'))).toBe(false);
+    expect(isDatabaseUnavailable('nope')).toBe(false);
   });
 });
 

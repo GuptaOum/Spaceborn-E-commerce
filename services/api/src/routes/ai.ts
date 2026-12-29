@@ -104,6 +104,8 @@ aiRouter.post('/ai/chat', optionalAuth, async (req, res) => {
     timedOut = true;
     abort.abort();
   }, TURN_TIMEOUT_MS);
+  // Gone already, while the conversation was loading: "close" will not fire again.
+  if (res.closed || res.destroyed) abort.abort();
   res.on('close', () => {
     if (!res.writableFinished) abort.abort();
   });

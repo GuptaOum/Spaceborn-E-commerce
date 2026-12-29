@@ -88,4 +88,11 @@ describe('copilot on AgentCore', () => {
     reply = { status: 200, type: 'application/json', chunks: ['{}'] };
     await expect(collect('u:asha:c1')).rejects.toBeInstanceOf(copilot.CopilotUnavailable);
   });
+
+  it('tells a refused request apart from a copilot that is down', async () => {
+    reply = { status: 422, type: 'application/json', chunks: ['{}'] };
+    await expect(collect('u:asha:c1')).rejects.toBeInstanceOf(copilot.CopilotRejected);
+    reply = { status: 429, type: 'application/json', chunks: ['{}'] };
+    await expect(collect('u:asha:c1')).rejects.not.toBeInstanceOf(copilot.CopilotRejected);
+  });
 });

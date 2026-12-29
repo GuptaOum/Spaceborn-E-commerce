@@ -34,6 +34,12 @@ export type CopilotEvent = { type: string } & Record<string, unknown>;
 const MAX_BUFFER = 1_000_000;
 
 export class CopilotUnavailable extends Error {}
+/** The copilot is up but refused this one request, so other customers' chats should carry on. */
+export class CopilotRejected extends CopilotUnavailable {}
+
+/** Only these say the request itself was at fault; 401, 404 or 429 would hit everyone. */
+const REJECTED = new Set([400, 413, 422]);
+const failureFor = (status: number | undefined) => (status !== undefined && REJECTED.has(status) ? CopilotRejected : CopilotUnavailable);
 
 interface CopilotAnswer {
   status: number;
@@ -99,13 +105,15 @@ export async function* streamCopilot(body: CopilotRequest, sessionKey: string, s
     res = arn ? await callAgentCore(arn, body, sessionKey, either) : await callService(body, either);
   } catch (err) {
     if (signal.aborted) throw err;
-    throw new CopilotUnavailable(`copilot request failed: ${(err as Error).message}`);
+    // The AWS SDK throws on an error status instead of returning it.
+    const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    throw new (failureFor(status))(`copilot request failed: ${(err as Error).message}`);
   } finally {
     clearTimeout(headerTimer);
   }
   if (res.status !== 200 || !res.body || !res.contentType.includes('text/event-stream')) {
     await res.body?.cancel().catch(() => undefined);
-    throw new CopilotUnavailable(`copilot answered ${res.status}`);
+    throw new (failureFor(res.status))(`copilot answered ${res.status}`);
   }
 
   const reader = res.body.pipeThrough(new TextDecoderStream() as TransformStream<Uint8Array, string>).getReader();

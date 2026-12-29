@@ -7,7 +7,7 @@ import { withActor } from '../db/actor.js';
 import { pool } from '../db/pool.js';
 import { badRequest, HttpError, notFound, parse } from '../errors.js';
 import { distanceSql } from '../lib/geo.js';
-import { acquireStream } from '../lib/streamSlots.js';
+import { acquireStream, releaseOnClose } from '../lib/streamSlots.js';
 import { logger } from '../logger.js';
 import { markPaid } from '../orders/service.js';
 import { verifyPaymentSignature } from '../payments/signatures.js';
@@ -111,11 +111,11 @@ function reserveUploadMemory(req: Request, res: Response, next: NextFunction) {
     throw new HttpError(503, 'busy', 'Uploads are busy right now. Please try again in a few seconds.');
   }
   uploadBytesInFlight += declared;
-  res.on('close', () => {
+  const alive = releaseOnClose(res, () => {
     uploadBytesInFlight -= declared;
     release();
   });
-  next();
+  if (alive) next();
 }
 
 const jobs = Router();

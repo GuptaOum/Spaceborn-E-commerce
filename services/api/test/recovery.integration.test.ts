@@ -391,6 +391,20 @@ describe('a customer who pays twice', () => {
     await refunds.recordRefund(db.pool, payment.id, owed.reference, owed.amount, 'rfnd_dup');
     expect((await refunds.refundOwed(db.pool, request)).amount).toBe(0);
 
+    // "Retry now" while a worker is mid-refund: the second worker must not pay out again.
+    const { issueRefund } = await import('../src/payments/issue.js');
+    const racing = { ...request, providerPaymentId: 'pay_third' };
+    let sent = 0;
+    const send = async () => {
+      sent += 1;
+      await new Promise((r) => setTimeout(r, 300));
+      return 'rfnd_race';
+    };
+    const race = await Promise.allSettled([issueRefund(racing, send, db.pool), issueRefund(racing, send, db.pool)]);
+    expect(race.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(await issueRefund(racing, send, db.pool)).toBe(0);
+    expect(sent).toBe(1);
+
     // The order's own payment is untouched: still captured, still fully refundable.
     const status = await db.pool.query<{ status: string }>('select status from payments where id = $1', [payment.id]);
     expect(status.rows[0]!.status).toBe('captured');

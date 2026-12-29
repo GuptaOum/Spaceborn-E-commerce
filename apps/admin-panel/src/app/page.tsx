@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect } from 'react';
 import { useDraft } from '@spaceborn/web-core/use-draft';
-import { api } from '@spaceborn/web-core/api';
+import { api, ApiError } from '@spaceborn/web-core/api';
 import { useAuth } from '@spaceborn/web-core/auth';
 import { SignInPanel } from '@spaceborn/web-core/sign-in';
 import type { AdminScope } from '@spaceborn/web-core/types';
@@ -60,11 +60,18 @@ const titleCase = (city: string) => city.replace(/\b\w/g, (c) => c.toUpperCase()
 export default function AdminHome() {
   const { user, loading, signOut } = useAuth();
   const [tab, setTab] = useDraft<TabId>('admin:tab', 'stores');
-  // The API decides authoritatively via the admin_members table.
-  const looksAdmin = user?.role === 'admin';
+  // The API decides who is an admin, from the admin_members table. Only its 403 means "no access";
+  // anything else is an outage and is shown as one.
   const scope = useLoad<AdminScope | null>(
-    () => (looksAdmin ? api<{ admin: AdminScope }>('/admin/whoami').then((r) => r.admin).catch(() => null) : Promise.resolve(null)),
-    [looksAdmin, user?.uid],
+    () => user
+        ? api<{ admin: AdminScope }>('/admin/whoami')
+            .then((r) => r.admin)
+            .catch((err: unknown) => {
+              if (err instanceof ApiError && err.status === 403) return null;
+              throw err;
+            })
+        : Promise.resolve(null),
+    [user?.uid],
   );
   const me = scope.data;
 
@@ -81,17 +88,28 @@ export default function AdminHome() {
     return () => clearInterval(timer);
   }, [me, onDecided]);
 
-  if (loading || (looksAdmin && scope.loading)) return <p className="p-10 text-center text-sm text-slate-500">Loading…</p>;
+  if (loading || (user && scope.loading)) return <p className="p-10 text-center text-sm text-slate-500">Loading…</p>;
   if (!user) return <SignInPanel title="Spaceborn Admin" subtitle="Sign in with an admin account." />;
 
-  if (!looksAdmin || !me) {
+  if (!me && scope.error) {
+    return (
+      <div className="mx-auto mt-16 max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center">
+        <h1 className="text-lg font-bold">Could not check your access</h1>
+        <p className="mt-2 text-sm text-slate-500">{scope.error}</p>
+        <button onClick={() => void scope.reload()} className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  if (!me) {
     return (
       <div className="mx-auto mt-16 max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center">
         <h1 className="text-lg font-bold">No admin access</h1>
         <p className="mt-2 text-sm text-slate-500">
           {user.email} is not on the admin team. Ask an owner to add this email under Team.
         </p>
-        {scope.error && <p className="mt-2 text-xs text-red-600">{scope.error}</p>}
         <button onClick={signOut} className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">
           Sign out
         </button>

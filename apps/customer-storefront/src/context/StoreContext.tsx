@@ -279,7 +279,14 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
   }, [setGstDetails, setCompareList]);
 
+  // The account this tab last showed. Signing out in another tab signs this one out too, without
+  // running its sign-out button, so the change itself is what clears the previous person's data.
+  const lastUid = useRef<string | null>(null);
+
   useEffect(() => {
+    const previous = lastUid.current;
+    lastUid.current = auth.user?.uid ?? null;
+    if (previous && previous !== lastUid.current) forgetPersonalData();
     if (!auth.user) {
       setProfileOverrides({});
       return;
@@ -356,7 +363,11 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [catalogHasMore, setCatalogHasMore] = useState(false);
   const [catalogLoadingMore, setCatalogLoadingMore] = useState(false);
 
+  // Counts location loads, so an answer for a place the shopper has since left is ignored.
+  const catalogRequest = useRef(0);
+
   const loadCatalog = useCallback(async (loc: DeliveryLocation) => {
+    const mine = ++catalogRequest.current;
     setCatalogStatus('loading');
     setCatalogError(null);
     setCatalogHasMore(false);
@@ -366,6 +377,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         api<{ stores: NearbyStore[] }>(`/stores/nearby?${at}`),
         api<{ products: CatalogOffer[]; nearbyStores: number; serviceable: boolean }>(`/catalog/products?${at}&limit=${CATALOG_PAGE}`),
       ]);
+      if (mine !== catalogRequest.current) return;
       setCatalogHasMore(catalog.products.length === CATALOG_PAGE);
       const nearest = nearby.stores[0] ?? null;
       setServiceArea({ nearbyStores: catalog.nearbyStores, etaMinutes: nearest?.etaMinutes ?? null, nearest });
@@ -377,6 +389,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       setProducts(catalog.products.map(toProduct));
       setCatalogStatus('ready');
     } catch (err) {
+      if (mine !== catalogRequest.current) return;
       setCatalogError((err as Error).message);
       setCatalogStatus('error');
       setProducts([]);
@@ -388,17 +401,19 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, [location, loadCatalog, hydrated]);
 
   const loadMoreProducts = async () => {
+    const mine = catalogRequest.current;
     setCatalogLoadingMore(true);
     try {
       const at = `lat=${location.latitude}&lng=${location.longitude}`;
       const page = await api<{ products: CatalogOffer[] }>(`/catalog/products?${at}&limit=${CATALOG_PAGE}&offset=${products.length}`);
+      if (mine !== catalogRequest.current) return;
       setCatalogHasMore(page.products.length === CATALOG_PAGE);
       setProducts((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         return [...prev, ...page.products.filter((p) => !seen.has(p.id)).map(toProduct)];
       });
     } catch (err) {
-      setCatalogError((err as Error).message);
+      if (mine === catalogRequest.current) setCatalogError((err as Error).message);
     } finally {
       setCatalogLoadingMore(false);
     }
@@ -414,6 +429,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       return;
     }
     let cancelled = false;
+    setCorrectedQuery(null);
     setSearchStatus('loading');
     const timer = setTimeout(async () => {
       try {

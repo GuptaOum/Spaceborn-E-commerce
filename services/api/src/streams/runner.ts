@@ -4,7 +4,7 @@ import { withTransaction } from '../db/pool.js';
 import { runWithRequestId } from '../lib/requestContext.js';
 import { logger } from '../logger.js';
 import { publish, TOPICS, type TopicName } from './kafka.js';
-import { deadLetterMessage, parseStreamValue, withRetry } from './resilience.js';
+import { deadLetterMessage, isDatabaseUnavailable, parseStreamValue, withRetry } from './resilience.js';
 
 // One Kafka consumer group per job. Each group keeps its own offsets, its own inbox rows and its own
 // dead letters, so analytics falling behind never delays a seller's new-order alert, and a new group
@@ -56,7 +56,8 @@ export interface BatchGroup extends GroupBase {
 export type ConsumerGroup = MessageGroup | BatchGroup;
 
 // A database blip is retried; what still fails is parked on the dead-letter topic so one bad event
-// never stalls its partition and nothing is silently lost.
+// never stalls its partition and nothing is silently lost. A database that stays unreachable is not the
+// event's fault: the error is rethrown, the offset stays put and Kafka delivers the event again.
 const RETRY = { attempts: 4, baseMs: 250, maxMs: 4000 };
 
 /** Producers put an eventId in every value; the partition and offset are the fallback. */
@@ -158,6 +159,7 @@ export async function startGroup(client: Kafka, group: ConsumerGroup, onFatal: (
             ),
           );
         } catch (err) {
+          if (isDatabaseUnavailable(err)) throw err;
           await park(group, topic, partition, message, err);
         }
       },
@@ -185,6 +187,7 @@ export async function startGroup(client: Kafka, group: ConsumerGroup, onFatal: (
             RETRY,
           );
         } catch (err) {
+          if (isDatabaseUnavailable(err)) throw err;
           // The batch as a whole kept failing: park every message in it, then move on.
           const byOffset = new Map(batch.messages.map((m) => [m.offset, m]));
           for (const r of records) await park(group, batch.topic, batch.partition, byOffset.get(r.offset)!, err);

@@ -25,6 +25,20 @@ export async function withRetry<T>(fn: (attempt: number) => Promise<T>, opts: Re
   throw lastError;
 }
 
+// Postgres: connection failures (08), out of connections or shutting down (53, 57P), read-only after a failover.
+const DB_UNAVAILABLE = /^(08...|53...|57P0.|25006)$/;
+const NETWORK_ERRORS = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH']);
+const NO_CONNECTION = /connection terminated|timeout exceeded when trying to connect|timed-out waiting to acquire/i;
+
+/** True when the database could not be reached, which says nothing about the message being handled. */
+export function isDatabaseUnavailable(err: unknown): boolean {
+  for (let e = err, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++) {
+    const code = String((e as { code?: unknown }).code ?? '');
+    if (DB_UNAVAILABLE.test(code) || NETWORK_ERRORS.has(code) || NO_CONNECTION.test(e.message)) return true;
+  }
+  return false;
+}
+
 export interface FailedSource {
   topic: string;
   partition: number;
