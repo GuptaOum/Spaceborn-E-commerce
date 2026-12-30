@@ -171,7 +171,8 @@ GitHub Actions runs the same full suite on every push, against a pgvector Postgr
 | `spaceborn.sh bootstrap` | Creates the Terraform state bucket once |
 | `spaceborn.sh up [--demo\|--full]` | Brings the stack back: site working in about 15–18 min, Kafka features by about 30 (details below) |
 | `spaceborn.sh kafka-attach` | Creates Kafka if missing, hands its brokers to the services and starts the consumers |
-| `spaceborn.sh deploy [tag]` | Rebuilds only the images whose code changed (re-tags the rest) and rolls them out |
+| `spaceborn.sh deploy [tag]` | Rebuilds only the images whose code changed (re-tags the rest), releases them and watches the result |
+| `spaceborn.sh rollback [tag]` | Puts every service back on the previous release, without a build or a migration |
 | `spaceborn.sh stop` / `start` | Scales services to zero and back to save money |
 | `spaceborn.sh migrate` / `seed` | Runs migrations or demo data as one-off tasks |
 | `spaceborn.sh demo-orders [email]` | Loads delivered order history for demo shoppers (and optionally your account) so recommendations have data |
@@ -216,6 +217,14 @@ bash ops/spaceborn.sh demo-check   # automatic health checks, then the click-thr
 ```
 
 If Kafka fails while the site is up, run `bash ops/spaceborn.sh kafka-attach`. To put new code on a running stack, commit it and run `bash ops/spaceborn.sh deploy`.
+
+**How a release goes out and comes back.** The storefront and API go blue-green (`terraform/blue_green.tf`): the new version starts next to the old one, the load balancer switches to it once it is healthy, and the old tasks stay for 10 minutes. The other services roll. A release is undone in three ways:
+
+- New tasks crash or fail health checks: the ECS deployment circuit breaker puts the old version back.
+- New tasks are healthy but the API or storefront starts returning errors, or the API gets slow: a CloudWatch alarm does the same.
+- You decide to: `bash ops/spaceborn.sh rollback`.
+
+If ECS undoes one service, `deploy` puts the others back too, so versions never stay mixed. The database keeps its newer schema, so a migration must stay compatible with the release before it: add first, remove one release later.
 
 #### Stopping
 
@@ -326,7 +335,7 @@ ECS adds a task when average CPU passes 70% (`cpu_scale_target`) or, for the API
 
 - The AWS stack is **down** between demos: MSK, Multi-AZ RDS, RDS Proxy and two NAT gateways bill every hour it runs. `spaceborn.sh up` brings it back with the latest code and demo data, and [`ops/DEMO-CHECKLIST.md`](ops/DEMO-CHECKLIST.md) is the run sheet.
 - **Tested without AWS:** the whole API suite (245 tests, 29 files) runs against real Postgres with pgvector and DynamoDB Local on every push in GitHub Actions, and on CodeBuild with `ops/spaceborn.sh test`. It covers recommendations, row-level security, the outbox, the consumer groups, per-service database logins and request tracing. CI then builds every app.
-- **Proven only by a live run, not yet done:** the CloudWatch dashboard and alarms, the load-test numbers and autoscaling, RDS Proxy and Redis TLS in place, and the recommendation shelves in a browser.
+- **Proven only by a live run, not yet done:** blue-green releases, rollback on alarms and `spaceborn.sh rollback`, the CloudWatch dashboard and alarms, the load-test numbers and autoscaling, RDS Proxy and Redis TLS in place, and the recommendation shelves in a browser.
 - **Time to bring it up** (estimates): the site works about 15–18 minutes into `up`, and the Kafka features join at about 28–32 (see "How `up` stays fast" above). A full demo session with tests, the click-through, the 11-minute load test and teardown (`destroy`, 15–25 minutes) is about 1.5–2 hours.
 - **Security review** (December 2026): a source review of the stack and services, with fixes. Findings, fixes, what is still open and how to carry on are in [`docs/security-review/`](docs/security-review/README.md). In short:
   - Kafka clients sign in with IAM and Redis needs an AUTH token.

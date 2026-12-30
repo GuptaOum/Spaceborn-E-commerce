@@ -381,7 +381,7 @@ resource "aws_ecs_service" "service" {
   name                   = each.key
   cluster                = aws_ecs_cluster.main.id
   task_definition        = aws_ecs_task_definition.service[each.key].arn
-  desired_count          = each.value.desired
+  desired_count          = var.start_services ? each.value.desired : 0
   launch_type            = "FARGATE"
   enable_execute_command = var.enable_ecs_exec
   propagate_tags         = "SERVICE"
@@ -410,6 +410,33 @@ resource "aws_ecs_service" "service" {
       target_group_arn = load_balancer.value
       container_name   = each.key
       container_port   = each.value.port
+
+      dynamic "advanced_configuration" {
+        for_each = contains(keys(local.blue_green), each.key) ? [local.blue_green[each.key][load_balancer.value]] : []
+        content {
+          alternate_target_group_arn = advanced_configuration.value.green
+          production_listener_rule   = advanced_configuration.value.rule
+          role_arn                   = aws_iam_role.ecs_load_balancers.arn
+        }
+      }
+    }
+  }
+
+  dynamic "deployment_configuration" {
+    for_each = contains(keys(local.blue_green), each.key) ? [1] : []
+    content {
+      strategy             = "BLUE_GREEN"
+      bake_time_in_minutes = var.release_bake_minutes
+    }
+  }
+
+  # Healthy tasks can still serve errors. These alarms undo such a release.
+  dynamic "alarms" {
+    for_each = contains(keys(local.release_alarms), each.key) ? [local.release_alarms[each.key]] : []
+    content {
+      alarm_names = alarms.value
+      enable      = true
+      rollback    = true
     }
   }
 
@@ -429,6 +456,10 @@ resource "aws_ecs_service" "service" {
     aws_lb_listener.public_https,
     aws_lb_listener.vendor_http,
     aws_lb_listener.admin_http,
+    aws_lb_listener_rule.storefront,
+    aws_lb_listener_rule.api,
+    aws_lb_listener_rule.admin_api,
+    aws_iam_role_policy_attachment.ecs_load_balancers,
   ]
 }
 
@@ -480,10 +511,12 @@ resource "aws_appautoscaling_target" "service" {
 # Second scaling signal for services behind the public ALB: requests per task. CPU alone misses
 # load that waits on I/O (database, Razorpay, long-lived tracking streams). With two target
 # tracking policies ECS scales out when either asks and scales in only when both allow it.
+# The ready-made ALBRequestCountPerTarget metric does not support blue-green services, so this is the
+# same number worked out by hand: requests to both colours divided by the running tasks.
 locals {
   request_scaled = {
-    api        = { target_group = aws_lb_target_group.api_public.arn_suffix, per_task = var.api_requests_per_task }
-    storefront = { target_group = aws_lb_target_group.storefront.arn_suffix, per_task = var.storefront_requests_per_task }
+    api        = { colours = local.api_colours, per_task = var.api_requests_per_task }
+    storefront = { colours = local.storefront_colours, per_task = var.storefront_requests_per_task }
   }
 }
 
@@ -499,9 +532,54 @@ resource "aws_appautoscaling_policy" "requests" {
     target_value       = each.value.per_task
     scale_in_cooldown  = 120
     scale_out_cooldown = 30
-    predefined_metric_specification {
-      predefined_metric_type = "ALBRequestCountPerTarget"
-      resource_label         = "${aws_lb.public.arn_suffix}/${each.value.target_group}"
+    customized_metric_specification {
+      dynamic "metrics" {
+        for_each = each.value.colours
+        content {
+          id          = metrics.key
+          return_data = false
+          metric_stat {
+            stat = "Sum"
+            metric {
+              namespace   = "AWS/ApplicationELB"
+              metric_name = "RequestCount"
+              dimensions {
+                name  = "LoadBalancer"
+                value = aws_lb.public.arn_suffix
+              }
+              dimensions {
+                name  = "TargetGroup"
+                value = metrics.value
+              }
+            }
+          }
+        }
+      }
+      metrics {
+        id          = "tasks"
+        return_data = false
+        metric_stat {
+          stat = "Average"
+          metric {
+            namespace   = "ECS/ContainerInsights"
+            metric_name = "RunningTaskCount"
+            dimensions {
+              name  = "ClusterName"
+              value = aws_ecs_cluster.main.name
+            }
+            dimensions {
+              name  = "ServiceName"
+              value = each.key
+            }
+          }
+        }
+      }
+      metrics {
+        id          = "per_task"
+        label       = "Requests per running task"
+        expression  = "(FILL(blue, 0) + FILL(green, 0)) / tasks"
+        return_data = true
+      }
     }
   }
 }

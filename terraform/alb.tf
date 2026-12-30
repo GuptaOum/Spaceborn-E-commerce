@@ -27,6 +27,51 @@ resource "aws_lb_target_group" "storefront" {
   }
 }
 
+# Blue-green pairs. The storefront and API each have a second ("green") target group: a release starts
+# there, ECS switches the listener rule to it once its tasks are healthy, and switches back if a
+# release alarm goes off (blue_green.tf). Which colour is live alternates from release to release.
+resource "aws_lb_target_group" "storefront_green" {
+  name                 = "${local.name}-storefront-green"
+  port                 = 3000
+  protocol             = "HTTP"
+  target_type          = "ip"
+  vpc_id               = aws_vpc.main.id
+  deregistration_delay = 30
+
+  health_check {
+    path    = "/"
+    matcher = "200-399"
+  }
+}
+
+resource "aws_lb_target_group" "api_public_green" {
+  name                 = "${local.name}-api-pub-green"
+  port                 = 4000
+  protocol             = "HTTP"
+  target_type          = "ip"
+  vpc_id               = aws_vpc.main.id
+  deregistration_delay = 30
+
+  health_check {
+    path    = "/health"
+    matcher = "200"
+  }
+}
+
+resource "aws_lb_target_group" "api_internal_green" {
+  name                 = "${local.name}-api-int-green"
+  port                 = 4000
+  protocol             = "HTTP"
+  target_type          = "ip"
+  vpc_id               = aws_vpc.main.id
+  deregistration_delay = 30
+
+  health_check {
+    path    = "/health"
+    matcher = "200"
+  }
+}
+
 resource "aws_lb_target_group" "vendor_hub" {
   name                 = "${local.name}-vendor"
   port                 = 3000
@@ -208,8 +253,17 @@ resource "aws_lb_listener_rule" "api" {
   priority     = 20
 
   action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.api_public.arn
+    type = "forward"
+    forward {
+      target_group {
+        arn    = aws_lb_target_group.api_public.arn
+        weight = 100
+      }
+      target_group {
+        arn    = aws_lb_target_group.api_public_green.arn
+        weight = 0
+      }
+    }
   }
 
   condition {
@@ -227,6 +281,43 @@ resource "aws_lb_listener_rule" "api" {
         values           = [random_password.origin_verify[0].result]
       }
     }
+  }
+
+  # ECS moves the weights between blue and green on every release.
+  lifecycle {
+    ignore_changes = [action[0].forward[0].target_group]
+  }
+}
+
+# The storefront gets everything no other rule took. A rule rather than the listener's default action,
+# because ECS can only switch a blue-green release on a rule.
+resource "aws_lb_listener_rule" "storefront" {
+  listener_arn = local.public_listener_arn
+  priority     = 100
+
+  action {
+    type = "forward"
+    forward {
+      target_group {
+        arn    = aws_lb_target_group.storefront.arn
+        weight = 100
+      }
+      target_group {
+        arn    = aws_lb_target_group.storefront_green.arn
+        weight = 0
+      }
+    }
+  }
+
+  condition {
+    path_pattern {
+      values = ["/*"]
+    }
+  }
+
+  # ECS moves the weights between blue and green on every release.
+  lifecycle {
+    ignore_changes = [action[0].forward[0].target_group]
   }
 }
 
@@ -323,13 +414,27 @@ resource "aws_lb_listener_rule" "admin_api" {
   priority     = 10
 
   action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.api_internal.arn
+    type = "forward"
+    forward {
+      target_group {
+        arn    = aws_lb_target_group.api_internal.arn
+        weight = 100
+      }
+      target_group {
+        arn    = aws_lb_target_group.api_internal_green.arn
+        weight = 0
+      }
+    }
   }
 
   condition {
     path_pattern {
       values = ["/v1/*"]
     }
+  }
+
+  # ECS moves the weights between blue and green on every release.
+  lifecycle {
+    ignore_changes = [action[0].forward[0].target_group]
   }
 }

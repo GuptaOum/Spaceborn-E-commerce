@@ -80,7 +80,8 @@ The platform operates as a monorepo (npm workspaces) with 3 client-facing fronte
   - Builds all container images in the AWS cloud without consuming local developer CPU or memory.
 
 ### 2.4 Infrastructure Lifecycle Scripts
-- **`ops/spaceborn.sh deploy`**: Cloud-packages source, triggers CodeBuild, updates task definitions, and performs zero-downtime rolling ECS container deployments.
+- **`ops/spaceborn.sh deploy`**: Cloud-packages source, triggers CodeBuild, updates task definitions, and releases the storefront and API blue-green and rolls the other services. A failed release is undone automatically.
+- **`ops/spaceborn.sh rollback [tag]`**: Puts every service back on the previous release, or on `tag`, without a build or a migration.
 - **`ops/spaceborn.sh tunnel admin`**: Automatically boots the Bastion EC2 host and forwards `http://localhost:8080` to the private Admin ALB.
 - **`ops/spaceborn.sh stop`**: Scales ECS tasks to 0 and stops RDS and Bastion to pause compute costs.
 - **`down.sh`**: The same as `ops/spaceborn.sh destroy`, without asking first. What it keeps, and the small cost left, is listed in the main README. The two CloudFront distributions are released from state first and re-adopted by `up`, so the public URLs never change.

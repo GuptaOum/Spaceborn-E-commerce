@@ -2,25 +2,92 @@
 # alert_email is set). Every API log line carries a requestId, so a spike here leads straight to the
 # requests behind it in CloudWatch Logs Insights.
 
+# Either colour of a blue-green service can be the live one, so its alarms read both target groups.
 locals {
-  api_tg_dims = {
-    LoadBalancer = aws_lb.public.arn_suffix
-    TargetGroup  = aws_lb_target_group.api_public.arn_suffix
+  api_colours        = { blue = aws_lb_target_group.api_public.arn_suffix, green = aws_lb_target_group.api_public_green.arn_suffix }
+  storefront_colours = { blue = aws_lb_target_group.storefront.arn_suffix, green = aws_lb_target_group.storefront_green.arn_suffix }
+}
+
+# The 5xx and latency alarms also undo a release (local.release_alarms in blue_green.tf). They work on
+# one-minute data so they can go off within release_bake_minutes.
+resource "aws_cloudwatch_metric_alarm" "api_5xx" {
+  alarm_name          = "${local.name}-api-5xx"
+  alarm_description   = "The API answered 5 or more requests a minute with a server error in 2 of the last 5 minutes."
+  evaluation_periods  = 5
+  datapoints_to_alarm = 2
+  threshold           = 5
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+
+  dynamic "metric_query" {
+    for_each = local.api_colours
+    content {
+      id = metric_query.key
+      metric {
+        namespace   = "AWS/ApplicationELB"
+        metric_name = "HTTPCode_Target_5XX_Count"
+        stat        = "Sum"
+        period      = 60
+        dimensions  = { LoadBalancer = aws_lb.public.arn_suffix, TargetGroup = metric_query.value }
+      }
+    }
+  }
+  metric_query {
+    id          = "both"
+    label       = "Blue and green"
+    expression  = "SUM([FILL(blue, 0), FILL(green, 0)])"
+    return_data = true
   }
 }
 
-resource "aws_cloudwatch_metric_alarm" "api_5xx" {
-  alarm_name          = "${local.name}-api-5xx"
-  alarm_description   = "The API answered 10 or more requests with a server error in 5 minutes."
-  namespace           = "AWS/ApplicationELB"
-  metric_name         = "HTTPCode_Target_5XX_Count"
-  statistic           = "Sum"
-  period              = 300
-  evaluation_periods  = 1
-  threshold           = 10
+resource "aws_cloudwatch_metric_alarm" "storefront_5xx" {
+  alarm_name          = "${local.name}-storefront-5xx"
+  alarm_description   = "The storefront answered 5 or more requests a minute with a server error in 2 of the last 5 minutes."
+  evaluation_periods  = 5
+  datapoints_to_alarm = 2
+  threshold           = 5
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  dimensions          = local.api_tg_dims
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+
+  dynamic "metric_query" {
+    for_each = local.storefront_colours
+    content {
+      id = metric_query.key
+      metric {
+        namespace   = "AWS/ApplicationELB"
+        metric_name = "HTTPCode_Target_5XX_Count"
+        stat        = "Sum"
+        period      = 60
+        dimensions  = { LoadBalancer = aws_lb.public.arn_suffix, TargetGroup = metric_query.value }
+      }
+    }
+  }
+  metric_query {
+    id          = "both"
+    label       = "Blue and green"
+    expression  = "SUM([FILL(blue, 0), FILL(green, 0)])"
+    return_data = true
+  }
+}
+
+# Errors the load balancer answers itself (502, 503, 504): no healthy task, or one that hangs up.
+resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
+  alarm_name          = "${local.name}-alb-5xx"
+  alarm_description   = "The load balancer could not get an answer for 5 or more requests a minute in 2 of the last 5 minutes."
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "HTTPCode_ELB_5XX_Count"
+  statistic           = "Sum"
+  period              = 60
+  evaluation_periods  = 5
+  datapoints_to_alarm = 2
+  threshold           = 5
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  dimensions          = { LoadBalancer = aws_lb.public.arn_suffix }
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
@@ -28,33 +95,64 @@ resource "aws_cloudwatch_metric_alarm" "api_5xx" {
 resource "aws_cloudwatch_metric_alarm" "api_latency" {
   alarm_name          = "${local.name}-api-slow"
   alarm_description   = "The slowest 5% of API requests took over 1.5 s for 3 of the last 5 minutes."
-  namespace           = "AWS/ApplicationELB"
-  metric_name         = "TargetResponseTime"
-  extended_statistic  = "p95"
-  period              = 60
   evaluation_periods  = 5
   datapoints_to_alarm = 3
   threshold           = 1.5
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  dimensions          = local.api_tg_dims
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
+
+  dynamic "metric_query" {
+    for_each = local.api_colours
+    content {
+      id = metric_query.key
+      metric {
+        namespace   = "AWS/ApplicationELB"
+        metric_name = "TargetResponseTime"
+        stat        = "p95"
+        period      = 60
+        dimensions  = { LoadBalancer = aws_lb.public.arn_suffix, TargetGroup = metric_query.value }
+      }
+    }
+  }
+  metric_query {
+    id          = "both"
+    label       = "Blue and green"
+    expression  = "MAX([blue, green])"
+    return_data = true
+  }
 }
 
 resource "aws_cloudwatch_metric_alarm" "api_unhealthy" {
   alarm_name          = "${local.name}-api-unhealthy-task"
   alarm_description   = "At least one API task has failed its load balancer health check for 3 minutes."
-  namespace           = "AWS/ApplicationELB"
-  metric_name         = "UnHealthyHostCount"
-  statistic           = "Maximum"
-  period              = 60
   evaluation_periods  = 3
+  datapoints_to_alarm = 3
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  dimensions          = local.api_tg_dims
   alarm_actions       = [aws_sns_topic.alerts.arn]
+
+  dynamic "metric_query" {
+    for_each = local.api_colours
+    content {
+      id = metric_query.key
+      metric {
+        namespace   = "AWS/ApplicationELB"
+        metric_name = "UnHealthyHostCount"
+        stat        = "Maximum"
+        period      = 60
+        dimensions  = { LoadBalancer = aws_lb.public.arn_suffix, TargetGroup = metric_query.value }
+      }
+    }
+  }
+  metric_query {
+    id          = "both"
+    label       = "Blue and green"
+    expression  = "MAX([FILL(blue, 0), FILL(green, 0)])"
+    return_data = true
+  }
 }
 
 resource "aws_cloudwatch_metric_alarm" "db_cpu" {
@@ -119,13 +217,17 @@ resource "aws_cloudwatch_metric_alarm" "outbox_gave_up" {
 locals {
   dash_services = sort(keys(local.services))
   dash_web_tgs = {
-    storefront   = aws_lb_target_group.storefront.arn_suffix
-    "seller hub" = aws_lb_target_group.vendor_hub.arn_suffix
-    api          = aws_lb_target_group.api_public.arn_suffix
+    "storefront (blue)"  = local.storefront_colours.blue
+    "storefront (green)" = local.storefront_colours.green
+    "seller hub"         = aws_lb_target_group.vendor_hub.arn_suffix
+    "api (blue)"         = local.api_colours.blue
+    "api (green)"        = local.api_colours.green
   }
   dash_alarms = concat(
     [
       aws_cloudwatch_metric_alarm.api_5xx.arn,
+      aws_cloudwatch_metric_alarm.storefront_5xx.arn,
+      aws_cloudwatch_metric_alarm.alb_5xx.arn,
       aws_cloudwatch_metric_alarm.api_latency.arn,
       aws_cloudwatch_metric_alarm.api_unhealthy.arn,
       aws_cloudwatch_metric_alarm.db_cpu.arn,
@@ -182,9 +284,12 @@ resource "aws_cloudwatch_dashboard" "main" {
         properties = {
           title = "API response time (seconds)", region = var.aws_region, period = 60,
           metrics = [
-            ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", aws_lb.public.arn_suffix, "TargetGroup", aws_lb_target_group.api_public.arn_suffix, { stat = "p50", label = "p50" }],
-            ["...", { stat = "p95", label = "p95" }],
-            ["...", { stat = "p99", label = "p99" }],
+            ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", aws_lb.public.arn_suffix, "TargetGroup", local.api_colours.blue, { stat = "p50", label = "p50 blue" }],
+            ["...", { stat = "p95", label = "p95 blue" }],
+            ["...", { stat = "p99", label = "p99 blue" }],
+            ["...", local.api_colours.green, { stat = "p50", label = "p50 green" }],
+            ["...", { stat = "p95", label = "p95 green" }],
+            ["...", { stat = "p99", label = "p99 green" }],
           ]
           annotations = { horizontal = [{ label = "p95 alarm", value = 1.5, color = "#d62728" }] }
         }

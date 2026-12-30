@@ -17,6 +17,10 @@
 #   deploy [tag]       Build the images whose code changed on CodeBuild (re-tag the rest), run migrations
 #                      with the new tag, apply Terraform, then roll the services. Tag defaults to git-<sha>.
 #                      FULL_REBUILD=1 rebuilds all six (for example after changing the domain).
+#                      The storefront and API go blue-green. If ECS undoes any service, the rest are put
+#                      back on the previous release too.
+#   rollback [tag]     Put every service back on the previous release (or on tag): no build and no
+#                      migrations, the database keeps its newer schema. Stops a release still under way.
 #   migrate            Run database migrations only.
 #   seed               Load demo categories, products and three demo stores.
 #   demo-orders [EMAIL] Load delivered order history for demo shoppers so recommendations have data.
@@ -314,13 +318,66 @@ ecs_services() {
 }
 
 roll_services() {
-  local entry
+  local entry arn
   for entry in $(ecs_services); do
+    # A changed task definition already started a release; forcing a second one would collide with it.
+    arn="$(active_release "${entry%%:*}")"
+    if [[ -n "$arn" ]]; then
+      echo "  ${entry%%:*} (already rolling)"
+      continue
+    fi
     aws_ ecs update-service --cluster "$CLUSTER" --service "${entry%%:*}" --force-new-deployment \
       --query 'service.serviceName' --output text >/dev/null
     echo "  ${entry%%:*}"
   done
 }
+
+# The ARN of a service's release that is still under way, or nothing.
+active_release() {
+  local arn
+  arn="$(aws_ ecs list-service-deployments --cluster "$CLUSTER" --service "$1" \
+    --status PENDING IN_PROGRESS STOP_REQUESTED ROLLBACK_REQUESTED ROLLBACK_IN_PROGRESS \
+    --query 'serviceDeployments[0].serviceDeploymentArn' --output text)" || die "Could not read the releases of $1."
+  [[ "$arn" == None ]] || echo "$arn"
+}
+
+# Waits until no service is being released. The storefront and API stay under watch for
+# release_bake_minutes after the switch, so this takes 10-15 minutes after a normal deploy.
+wait_releases() {
+  local entry arn busy deadline=$((SECONDS + 2700))
+  while :; do
+    busy=""
+    for entry in $(ecs_services); do
+      arn="$(active_release "${entry%%:*}")"
+      [[ -z "$arn" ]] || busy+=" ${entry%%:*}"
+    done
+    [[ -n "$busy" ]] || return 0
+    ((SECONDS < deadline)) || die "Still rolling out after 45 minutes:$busy. Look at the service events in the ECS console."
+    echo "  rolling out:$busy"
+    sleep 30
+  done
+}
+
+# Names the services whose newest release since $1 (ISO time) did not succeed. Services without a
+# release since then did not change.
+failed_releases() {
+  local entry status failed=""
+  for entry in $(ecs_services); do
+    status="$(aws_ ecs list-service-deployments --cluster "$CLUSTER" --service "${entry%%:*}" --created-at "after=$1" \
+      --query 'sort_by(serviceDeployments, &createdAt)[-1].status' --output text)" || die "Could not read the releases of ${entry%%:*}."
+    [[ "$status" == SUCCESSFUL || "$status" == None ]] || failed+="${failed:+, }${entry%%:*} ($status)"
+  done
+  echo "$failed"
+}
+
+# Releases that finished well on this machine, oldest first (gitignored, like ops.auto.tfvars).
+RELEASES="$TF_DIR/releases.log"
+record_release() {
+  [[ -f "$RELEASES" && "$(tail -n 1 "$RELEASES")" == "$1" ]] || echo "$1" >>"$RELEASES"
+}
+current_tag() { [[ ! -f "$OPS_TFVARS" ]] || sed -nE 's/^image_tag = "(.*)"$/\1/p' "$OPS_TFVARS"; }
+# The newest recorded release other than $1.
+previous_release() { [[ ! -f "$RELEASES" ]] || grep -vxF "$1" "$RELEASES" | tail -n 1 || true; }
 
 # shellcheck source=cloudfront-keep.sh
 source "$ROOT/ops/cloudfront-keep.sh"
@@ -460,6 +517,7 @@ cmd_up() {
   fi
 
   # Services that are already running would otherwise start the new code on the old schema.
+  local fresh=1
   if _in_state "aws_db_instance.main" && _in_state 'aws_ecs_service.service["api"]'; then
     if [[ -n "$BUILD_ID" ]]; then
       info "Waiting for the image build"
@@ -467,20 +525,30 @@ cmd_up() {
       BUILD_ID=""
     fi
     migrate_first "$tag"
+    fresh=""
+    info "Letting any release still under way finish"
+    wait_releases
   fi
 
   info "[4/5] The rest of the stack: database, Redis, load balancers, services (about 15 minutes)"
-  tf apply -auto-approve -input=false
+  # New services are created empty: started now they would crash until the images and logins exist.
+  tf apply -auto-approve -input=false ${fresh:+-var start_services=false}
   if [[ -n "$BUILD_ID" ]]; then
     info "Waiting for the image build"
     wait_build "$BUILD_ID"
   fi
-  # Migrate creates the services' database logins, so the services start again only after it.
+  # Migrate creates the services' database logins, so the services start only after it.
   cmd_migrate
-  info "Restarting the services on the new images and database logins"
-  roll_services
+  if [[ -n "$fresh" ]]; then
+    info "Starting the services"
+    scale_services up
+  else
+    info "Restarting the services on the new images and database logins"
+    roll_services
+  fi
   cmd_seed
   cmd_demo_orders ""
+  record_release "$tag"
   echo
   ok "The site is up after $(((SECONDS - start) / 60)) minutes."
   ok "Storefront: $(tf_output storefront_url)"
@@ -504,6 +572,8 @@ cmd_kafka_attach() {
   brokers="$(kf output -raw bootstrap_brokers_sasl_iam)"
   info "Attaching Kafka: brokers into the task definitions, then one task for each consumer service"
   tf_init
+  info "Letting any release still under way finish"
+  wait_releases
   set_tfvar kafka_bootstrap "\"$brokers\""
   tf apply -auto-approve -input=false
   for name in consumer rider-stream; do
@@ -641,7 +711,7 @@ migrate_first() {
 }
 
 cmd_deploy() {
-  local tag="${1:-}"
+  local tag="${1:-}" before since failed
   [[ -n "$tag" ]] || tag="$(head_tag)"
   info "Images for $tag"
   prepare_images "$tag"
@@ -649,16 +719,72 @@ cmd_deploy() {
 
   tf_init
   adopt_kept
+  info "Letting any release still under way finish"
+  wait_releases
+  # A bad release goes back to the newest one that finished, not to a tag whose migration failed.
+  before="$(current_tag)"
+  [[ -z "$before" || -f "$RELEASES" ]] || record_release "$before"
+  before="$(previous_release "$tag")"
   set_tfvar image_tag "\"$tag\""
   migrate_first "$tag"
 
   info "Pointing the task definitions at $tag"
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   tf apply -auto-approve -input=false
 
   info "Rolling the services"
   roll_services
+  info "Watching the release; ECS undoes it if tasks fail or a release alarm goes off (10-15 minutes)"
+  wait_releases
+  failed="$(failed_releases "$since")"
+  if [[ -n "$failed" ]]; then
+    warn "Not released: $failed"
+    [[ -n "$before" ]] || die "No earlier release to put the other services back on."
+    release_tag "$before"
+    die "$tag was rolled back; every service is on $before again."
+  fi
+  record_release "$tag"
   echo
   ok "Deployed $tag. Storefront: $(tf_output storefront_url)"
+}
+
+# Puts every service on images that are already built: no build and no migrations.
+release_tag() {
+  local tag="$1" entry since failed
+  for entry in $IMAGES; do
+    image_exists "${entry%%:*}" "$tag" || die "There is no ${entry%%:*}:$tag image any more, so $tag cannot be released again."
+  done
+  set_tfvar image_tag "\"$tag\""
+  info "Putting every service on $tag"
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  tf apply -auto-approve -input=false
+  wait_releases
+  failed="$(failed_releases "$since")"
+  [[ -z "$failed" ]] || die "These services did not go to $tag: $failed"
+}
+
+cmd_rollback() {
+  local tag="${1:-}" now entry arn
+  now="$(current_tag)"
+  [[ -n "$tag" ]] || tag="$(previous_release "$now")"
+  [[ -n "$tag" ]] || die "No earlier release is recorded on this machine. Name one: ops/spaceborn.sh rollback git-<sha>"
+  [[ "$tag" != "$now" ]] || die "$tag is already the current release."
+  tf_init
+  _in_state 'aws_ecs_service.service["api"]' || die "The stack is not up, so there is nothing to roll back."
+  for entry in $IMAGES; do
+    image_exists "${entry%%:*}" "$tag" || die "There is no ${entry%%:*}:$tag image, so $tag cannot be released."
+  done
+  for entry in $(ecs_services); do
+    arn="$(active_release "${entry%%:*}")"
+    [[ -n "$arn" ]] || continue
+    echo "  stopping the release of ${entry%%:*}"
+    aws_ ecs stop-service-deployment --service-deployment-arn "$arn" --stop-type ROLLBACK >/dev/null ||
+      warn "  ${entry%%:*} finished before it could be stopped"
+  done
+  wait_releases
+  release_tag "$tag"
+  record_release "$tag"
+  ok "Rolled back from ${now:-unknown} to $tag. The database schema was not changed."
 }
 
 cmd_migrate() { one_off_task "Running migrations" "" node dist/db/migrate.js; }
@@ -867,6 +993,7 @@ case "${1:-}" in
   stop) cmd_stop ;;
   start) cmd_start ;;
   deploy) cmd_deploy "${2:-}" ;;
+  rollback) cmd_rollback "${2:-}" ;;
   migrate) cmd_migrate ;;
   seed) cmd_seed ;;
   demo-orders) cmd_demo_orders "${2:-}" ;;

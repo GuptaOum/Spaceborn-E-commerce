@@ -128,4 +128,4 @@ flowchart TD
    terraform apply tfplan
    ```
 3. **Container Delivery**:
-   GitHub Actions CI builds Docker containers, tags them with git commit SHAs, pushes to AWS ECR, and executes rolling task updates in ECS Fargate without downtime.
+   GitHub Actions tests every push. `ops/spaceborn.sh deploy` builds Docker images on CodeBuild, tags them with the git commit SHA, pushes them to AWS ECR, and releases them on ECS Fargate without downtime.

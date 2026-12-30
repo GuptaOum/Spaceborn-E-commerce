@@ -38,6 +38,7 @@ Welcome to the **Spaceborn Documentation Hub**. This directory contains the comp
 | **Verify Code** | `npm run typecheck` |
 | **Admin SSM Tunnel** | `ops/spaceborn.sh tunnel admin` |
 | **Deploy to AWS** | `ops/spaceborn.sh deploy` |
+| **Undo a release** | `ops/spaceborn.sh rollback` |
 | **Pause AWS Services** | `ops/spaceborn.sh stop` |
 | **Total Cloud Teardown** | `./down.sh` |
 

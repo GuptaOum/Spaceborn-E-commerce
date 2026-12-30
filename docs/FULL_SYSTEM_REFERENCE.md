@@ -148,7 +148,8 @@ search runs once more (`services/api/src/catalog/spelling.ts`).
 
 | Command | What it does |
 |---|---|
-| `ops/spaceborn.sh deploy` | Builds changed images on CodeBuild, runs migrations, rolls the services |
+| `ops/spaceborn.sh deploy` | Builds changed images on CodeBuild, runs migrations, releases the storefront and API blue-green and rolls the rest |
+| `ops/spaceborn.sh rollback [tag]` | Puts every service back on the previous release, without a build or a migration |
 | `ops/spaceborn.sh tunnel admin` | Opens the admin panel at `http://localhost:8080` |
 | `ops/spaceborn.sh stop` / `start` | Parks the stack; NAT, load balancers, Kafka and Redis keep billing |
 | `ops/spaceborn.sh destroy` | Deletes the stack; `./down.sh` does the same without asking |

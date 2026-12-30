@@ -198,6 +198,24 @@ variable "copilot_desired_count" {
   default = 1
 }
 
+variable "enable_blue_green" {
+  description = "Release the storefront and API blue-green. Set to false for plain rolling deploys on a fresh stack."
+  type        = bool
+  default     = true
+}
+
+variable "release_bake_minutes" {
+  description = "How long the old storefront and API tasks keep running after a blue-green switch, ready to take traffic back."
+  type        = number
+  default     = 10
+}
+
+variable "start_services" {
+  description = "Create the ECS services with tasks. `ops/spaceborn.sh up` creates them empty on a new stack and starts them once the images and database are ready."
+  type        = bool
+  default     = true
+}
+
 variable "api_requests_per_task" {
   description = "Target ALB requests per minute for each API task before another one starts."
   type        = number
